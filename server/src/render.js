@@ -111,7 +111,7 @@ export async function fetchVoice(url, speech, { fetchImpl = fetch, timeoutMs = 2
 }
 
 /* Render the whole animation to an MP4 file. Returns { file, seconds, frames, ms, voiced }. */
-export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = '', fetchImpl } = {}) {
+export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = '', speak = null, fetchImpl } = {}) {
   const started = Date.now();
   const talk = job.talkFile ? await talkSource(job.talkFile, fps) : null;
   const talkLen = talk ? Number(job.data.talk) || 0 : 0;
@@ -127,7 +127,7 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
   await fs.writeFile(wav, musicWav(seconds));
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const speech = speechFor(job);
-  const voice = talk ? null : await fetchVoice(voiceUrl, speech, { fetchImpl });
+  const voice = talk || !speech ? null : speak ? await speak(speech) : await fetchVoice(voiceUrl, speech, { fetchImpl });
   const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-i', wav];
   if (voice) {
     const vf = path.join(tmp, 'voice.bin');
@@ -159,7 +159,7 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
 }
 
 /* A small queue so renders never use more than a few cores at once, and the same video is never made twice. */
-export function createRenderer({ dir, concurrency = Math.max(1, os.cpus().length - 1), voiceUrl = '' }) {
+export function createRenderer({ dir, concurrency = Math.max(1, os.cpus().length - 1), voiceUrl = '', speak = null }) {
   const inflight = new Map();
   const waiting = [];
   let running = 0;
@@ -167,11 +167,12 @@ export function createRenderer({ dir, concurrency = Math.max(1, os.cpus().length
     while (running < concurrency && waiting.length) {
       const { job, file, resolve, reject } = waiting.shift();
       running += 1;
-      renderMp4(job, file, { voiceUrl }).then(resolve, reject).finally(() => { running -= 1; inflight.delete(file); pump(); });
+      renderMp4(job, file, { voiceUrl, speak }).then(resolve, reject).finally(() => { running -= 1; inflight.delete(file); pump(); });
     }
   };
   /* with a voice service the same job sounds different, so the key changes too */
-  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiceUrl && speechFor(job) && !job.talkFile ? '|voice' : '')).digest('hex').slice(0, 32);
+  const voiced = !!(voiceUrl || speak);
+  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiced && speechFor(job) && !job.talkFile ? '|voice' : '')).digest('hex').slice(0, 32);
   return {
     keyOf,
     queued: () => waiting.length + running,

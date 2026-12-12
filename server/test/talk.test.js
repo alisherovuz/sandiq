@@ -27,7 +27,8 @@ async function rig(env = {}, { failVoice = false } = {}) {
   const fetchImpl = async (url, opts = {}) => {
     calls.push({ url, opts });
     if (url === 'https://voice.test/speak') return failVoice ? reply(500, 'down', 'text/plain') : reply(200, Buffer.from('ID3fake-mp3'), 'audio/mpeg');
-    if (url.startsWith('https://api.elevenlabs.io/')) return reply(200, Buffer.from('ID3eleven'), 'audio/mpeg');
+    if (url === 'https://api.elevenlabs.io/v1/voices') return opts.headers['xi-api-key'] === 'el-key' ? reply(200, { voices: [{ voice_id: 'Premade0000000000001', name: 'Rachel' }, { voice_id: 'CloneSandiq000000001', name: 'Sandiq' }] }) : reply(401, { detail: 'bad key' });
+    if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) return reply(200, Buffer.alloc(4000, 7), 'audio/mpeg');
     if (url === 'https://queue.fal.run/veed/fabric-1.0') return reply(200, { request_id: 'r1', status_url: 'https://queue.fal.run/s/r1', response_url: 'https://queue.fal.run/r/r1' });
     if (url === 'https://queue.fal.run/s/r1') return reply(200, { status: ++polls < 2 ? 'IN_PROGRESS' : 'COMPLETED' });
     if (url === 'https://queue.fal.run/r/r1') return reply(200, { video: { url: 'https://cdn.fal.test/out.mp4' } });
@@ -82,9 +83,9 @@ test('free videos make only a few new clips a day; paid ones always get theirs; 
 });
 
 test('ElevenLabs can be the voice when there is no voice service of our own', async () => {
-  const { talker, calls } = await rig({ VOICE_URL: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'v123', TALK_MODEL: 'veed/fabric-1.0', TALK_PARAMS: '{"resolution":"480p"}' });
+  const { talker, calls } = await rig({ VOICE_URL: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'Premade0000000000001', TALK_MODEL: 'veed/fabric-1.0', TALK_PARAMS: '{"resolution":"480p"}' });
   assert.ok(await talker.clip({ lang: 'ru', text: 'Здравствуй, Миша!' }));
-  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/v123?output_format=mp3_44100_128');
+  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/Premade0000000000001?output_format=mp3_44100_128');
   assert.equal(calls[0].opts.headers['xi-api-key'], 'el-key');
   assert.equal(JSON.parse(calls[0].opts.body).model_id, 'eleven_v3');
   assert.equal(JSON.parse(calls[1].opts.body).resolution, '480p');
@@ -106,4 +107,21 @@ test('the video opens with the talking clip, its own voice, then the animation f
   };
   assert.ok(green(1.5) > 0, 'talking clip visible');
   assert.equal(green(c.seconds + 3), 0, 'animation afterwards');
+});
+
+test('a cloned voice can be given by its name, and without lip sync the voice alone is made once per name', async () => {
+  const { talker, calls } = await rig({ VOICE_URL: '', FAL_KEY: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'sandiq' });
+  assert.equal(talker.enabled(), false, 'no lip sync without a fal.ai key');
+  assert.equal(talker.voiceEnabled(), true);
+  const a = await talker.speak({ lang: 'uz', text: 'Assalomu alaykum, Soliha!' });
+  assert.equal(a.length, 4000);
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.elevenlabs.io/v1/voices', 'https://api.elevenlabs.io/v1/text-to-speech/CloneSandiq000000001?output_format=mp3_44100_128']);
+  const b = await talker.speak({ lang: 'uz', text: 'Assalomu alaykum, Soliha!' });
+  assert.equal(b.length, 4000);
+  assert.equal(calls.length, 2, 'the same words are not paid for twice');
+  await talker.speak({ lang: 'uz', text: 'Assalomu alaykum, Ali!' });
+  assert.equal(calls.filter((c) => c.url.endsWith('/v1/voices')).length, 1, 'the name is looked up once');
+
+  const wrong = await rig({ VOICE_URL: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'nobody' });
+  assert.equal(await wrong.talker.speak({ lang: 'uz', text: 'Salom!' }), null, 'an unknown voice name never stops the video');
 });

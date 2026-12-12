@@ -28,10 +28,13 @@ await migrate(db);
 
 const bot = new Bot(config.botToken);
 const tg = tgFacade(bot);
-const renderer = createRenderer({ dir: path.resolve(config.mediaDir, 'video'), concurrency: config.renderConcurrency || Math.max(1, os.cpus().length - 1), voiceUrl: config.voiceUrl });
-const studio = createStudio({ db, tg, renderer });
 const talker = createTalker({ config, dir: path.resolve(config.mediaDir) });
-if (!talker.enabled()) console.warn('Talking Qorbobo is off: set FAL_KEY and VOICE_URL (or ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID). Videos use the animated portrait until then.');
+if (!talker.enabled()) console.warn(talker.voiceEnabled()
+  ? 'Qorbobo speaks with the voice, but his lips do not move: set FAL_KEY for lip sync.'
+  : 'Talking Qorbobo is off: set FAL_KEY and VOICE_URL (or ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID). Videos use the animated portrait until then.');
+/* without lip sync, the voice is still laid over the animated portrait */
+const renderer = createRenderer({ dir: path.resolve(config.mediaDir, 'video'), concurrency: config.renderConcurrency || Math.max(1, os.cpus().length - 1), voiceUrl: config.voiceUrl, speak: talker.voiceEnabled() ? talker.speak : null });
+const studio = createStudio({ db, tg, renderer });
 const producer = createProducer({ db, tg, studio, config, talker });
 const shop = createShop({ db, tg, config, fulfil: producer.fulfil });
 buildBot({ bot, config, db, tg, studio, shop, producer });

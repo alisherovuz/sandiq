@@ -40,6 +40,19 @@ test('with a voice service, Qorbobo says the child\'s name over the music', asyn
   } finally { srv.close(); }
 });
 
+test('a voice function (ElevenLabs without lip sync) is laid over the animated portrait', async () => {
+  const wav = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=2', '-f', 'wav', '-']);
+  const asked = [];
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sandiq-rt-'));
+  const r = await renderMp4({ type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz' } }, path.join(dir, 's.mp4'), { fps: 6, scale: 0.3, speak: async (sp) => { asked.push(sp.text); return wav; } });
+  assert.equal(r.voiced, true);
+  assert.match(asked[0], /^Assalomu alaykum, Soliha!/);
+  const q = createRenderer({ dir, concurrency: 1, speak: async () => wav });
+  const plain = createRenderer({ dir, concurrency: 1 });
+  const job = { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz' } };
+  assert.notEqual(q.keyOf(job), plain.keyOf(job), 'a voiced video is a different file from a silent one');
+});
+
 test('a voice service that fails never stops the video', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sandiq-rt-'));
   const r = await renderMp4({ type: 'qorbobo', data: { kind: 'sovga', name: 'Ali', lang: 'ru' } }, path.join(dir, 'x.mp4'), { fps: 6, scale: 0.3, voiceUrl: 'http://127.0.0.1:1/nothing' });

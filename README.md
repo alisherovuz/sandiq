@@ -54,7 +54,8 @@ Every video is drawn by code from `web/js/anim.js`: no AI video service and noth
 - **Voice**: set `VOICE_URL` to your brother's service. The server sends `{ "text", "lang", "voice": "qorbobo" }` and expects audio back (mp3 or wav). Qorbobo then says the child's name over the music. If the service fails, the video still goes out with music only.
 - **Talking Qorbobo, lips moving with the words.** Every Qorbobo video opens with Qorbobo saying "Assalomu alaykum, Soliha! Men Qorbobo..." with the child's name, then the animation follows. The words become a voice (`VOICE_URL`, or ElevenLabs), the voice and the Qorbobo portrait go to a lip-sync model on fal.ai (`FAL_KEY`, default VEED Fabric 1.0 at 720p, about $0.15 a second, so roughly $0.90 per name). One clip per name serves all four video types and is kept on disk, so "Madina" is paid for once, ever. New clips for free videos are capped per day (`TALK_FREE_NEW_PER_DAY`); paid videos always get theirs. Without the keys, or if the service fails, the video goes out with the animated portrait as before.
 - **Name bank**: `sudo -u sandiq node scripts/talk-bank.js scripts/names-uz.txt uz` (in `/opt/sandiq/server`) makes the clips for 130 common names ahead of time and prints the cost first. Add names to the file and run it again; finished names are skipped.
-- **Keys**: `sudo bash /root/sandiq/server/deploy/keys.sh` asks for the fal.ai key and the voice settings without showing them, saves them and restarts.
+- **Keys**: `sudo bash /root/sandiq/server/deploy/keys.sh` asks for the Claude key (tabrik texts), the ElevenLabs key and voice name (for example `sandiq`, a cloned voice), the fal.ai key and an optional voice service. It hides what you type, checks each key with its service, saves only the ones that work and restarts.
+- **Voice without lip sync**: with ElevenLabs set but no fal.ai key, Qorbobo already speaks the child's name in that voice over the animated portrait.
 
 ## Run it on a laptop
 

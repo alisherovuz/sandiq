@@ -20,7 +20,23 @@ export function createTalker({ config, dir, fetchImpl = fetch, log = console, sl
   const image = config.talkImage || path.resolve(here, '../../web/img/qorbobo.jpg');
   let freeDay = '', freeUsed = 0;
 
-  const enabled = () => !!config.falKey && !!(config.voiceUrl || config.elevenKey);
+  const voiceEnabled = () => !!(config.voiceUrl || (config.elevenKey && config.elevenVoice));
+  const enabled = () => !!config.falKey && voiceEnabled();
+
+  /* ELEVENLABS_VOICE_ID may be the voice's name as shown in ElevenLabs ("sandiq"); it is looked up once */
+  let voiceId = /^[A-Za-z0-9]{20}$/.test(config.elevenVoice || '') ? config.elevenVoice : null;
+  async function elevenVoiceId() {
+    if (voiceId) return voiceId;
+    const res = await fetchImpl('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': config.elevenKey } });
+    if (!res.ok) throw new Error('ElevenLabs voices answered ' + res.status);
+    const want = String(config.elevenVoice).trim().toLowerCase();
+    const list = ((await res.json()).voices || []);
+    const v = list.find((x) => String(x.name || '').trim().toLowerCase() === want) || list.find((x) => String(x.name || '').toLowerCase().includes(want));
+    if (!v) throw new Error('No ElevenLabs voice named "' + config.elevenVoice + '". Voices: ' + list.map((x) => x.name).join(', '));
+    voiceId = v.voice_id;
+    log.info ? log.info('ElevenLabs voice "' + v.name + '" is ' + voiceId) : null;
+    return voiceId;
+  }
 
   /* new clips for free videos are capped per day; clips already made are always used */
   function allowFree() {
@@ -37,7 +53,7 @@ export function createTalker({ config, dir, fetchImpl = fetch, log = console, sl
       if (!res.ok) throw new Error('voice service answered ' + res.status);
       return { buf: Buffer.from(await res.arrayBuffer()), mime: res.headers.get('content-type') || 'audio/mpeg' };
     }
-    const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.elevenVoice)}?output_format=mp3_44100_128`;
+    const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(await elevenVoiceId())}?output_format=mp3_44100_128`;
     const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'xi-api-key': config.elevenKey }, body: JSON.stringify({ text, model_id: config.elevenModel }) });
     if (!res.ok) throw new Error('ElevenLabs answered ' + res.status + ' ' + (await res.text()).slice(0, 200));
     return { buf: Buffer.from(await res.arrayBuffer()), mime: 'audio/mpeg' };
@@ -98,7 +114,32 @@ export function createTalker({ config, dir, fetchImpl = fetch, log = console, sl
     return p;
   }
 
+  /* Voice only, for when there is no lip sync: kept on disk by its words, so each name is paid for once. */
+  async function speak(speech) {
+    if (!voiceEnabled() || !speech) return null;
+    const key = crypto.createHash('sha256').update(['voice', config.voiceUrl ? 'v:' + config.voiceUrl : 'e:' + config.elevenVoice + ':' + config.elevenModel, speech.lang, speech.text].join('|')).digest('hex').slice(0, 32);
+    const file = path.join(dir, 'voice', key + '.audio');
+    try { return await fs.readFile(file); } catch { /* not made yet */ }
+    if (inflight.has('s' + key)) return inflight.get('s' + key);
+    const p = (async () => {
+      try {
+        const a = await voice(speech.text, speech.lang);
+        if (a.buf.length < 1000) return null;
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, a.buf);
+        return a.buf;
+      } catch (e) {
+        log.error('voice failed', e.message);
+        return null;
+      } finally {
+        inflight.delete('s' + key);
+      }
+    })();
+    inflight.set('s' + key, p);
+    return p;
+  }
+
   const has = async (speech) => { if (!enabled() || !speech) return false; try { await fs.access(path.join(talkDir, keyOf(speech) + '.mp4')); return true; } catch { return false; } };
 
-  return { enabled, clip, has, keyOf };
+  return { enabled, voiceEnabled, clip, has, keyOf, speak };
 }
