@@ -73,12 +73,20 @@ npm test
 
 48 tests: the bot conversation (onboarding, card questions, paid design with receipt and approval, Qorbobo upsell, invites, skins, deleting data), sealed letters, limits, payments and the webhook, notification timing, real MP4 rendering with and without voice, and path tricks against the file server. Telegram is replaced by a recorder. To run them against a real Postgres: `TEST_DATABASE_URL=postgres://user:pass@host:5432/postgres npm test`.
 
-## Put it on a server
+## Put it on a server (Hetzner or any Ubuntu)
 
-1. **BotFather**: Bot Settings, Configure Mini App, switch on the Main Mini App and set its address to `WEB_URL`. Otherwise set `LINK_MODE=start`.
-2. **Machine**: Node 22, Postgres, ffmpeg (`apt install ffmpeg`), Caddy or Nginx for https. Videos are CPU work: a machine with 4 or more cores is a good start.
-3. **Code**: copy the repo to `/opt/sandiq`, then `cd server && npm ci --omit=dev && cp .env.example .env` and fill it in.
-4. **Run**: `deploy/sandiq.service` (systemd) and `deploy/Caddyfile`. Tables are created on first start; the bot sets its webhook, commands and menu button itself.
+1. **Domain**: add an A record for your domain (for example `app.sandiq.uz`) pointing at the server's IP.
+2. **On the server**, as root:
+   ```
+   apt-get update && apt-get install -y git
+   git clone https://github.com/alisherovuz/sandiq /root/sandiq
+   bash /root/sandiq/server/deploy/install.sh
+   ```
+   The installer asks for the domain, the bot token, your Telegram id and the card, then sets up Node 22, ffmpeg, PostgreSQL, the service and HTTPS (Caddy, or your existing Nginx with a certificate). It is safe to run again.
+3. **BotFather**: Bot Settings, Configure Mini App, switch on the Main Mini App and set its address to `https://your-domain`. Otherwise set `LINK_MODE=start` in `/opt/sandiq/server/.env`.
+4. **Update later**: `cd /root/sandiq && git pull && bash server/deploy/install.sh`. Logs: `journalctl -u sandiq -f`.
+
+Videos are CPU work: a server with 4 or more cores is a good start (`RENDER_CONCURRENCY` in `.env`).
 5. **Before any advertising, check on a phone** (nothing here has met the real Telegram yet):
    - `/start` asks language, region, name, then shows the menu with your chest
    - Tabrik: all questions, a free design, the video arrives, the live link opens and the envelope opens on tap

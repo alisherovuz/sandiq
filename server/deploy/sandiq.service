@@ -8,6 +8,7 @@ Wants=network-online.target
 User=sandiq
 WorkingDirectory=/opt/sandiq/server
 ExecStart=/usr/bin/node --env-file=.env src/index.js
+# install.sh writes this file for you, with the right path to node and the port
 Restart=always
 RestartSec=2
 Environment=NODE_ENV=production
