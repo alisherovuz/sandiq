@@ -5,7 +5,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { createCanvas, GlobalFonts, loadImage, ImageData } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage, ImageData, Path2D } from '@napi-rs/canvas';
+
+/* the code-drawn Qorbobo builds his shapes with Path2D, as in the browser */
+if (!globalThis.Path2D) globalThis.Path2D = Path2D;
 import { musicWav } from './music.js';
 
 const require = createRequire(import.meta.url);
@@ -127,13 +130,19 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
   await fs.writeFile(wav, musicWav(seconds));
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const speech = speechFor(job);
-  const voice = talk || !speech ? null : speak ? await speak(speech) : await fetchVoice(voiceUrl, speech, { fetchImpl });
+  /* the talking character brings its own voice file, already timed to the lips */
+  const voiceFile = job.voiceFile && !talk ? job.voiceFile : null;
+  const voice = talk || voiceFile || !speech || job.data.look ? null : speak ? await speak(speech) : await fetchVoice(voiceUrl, speech, { fetchImpl });
   const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-i', wav];
   if (voice) {
     const vf = path.join(tmp, 'voice.bin');
     await fs.writeFile(vf, voice);
     const ms = Math.round(speech.delay * 1000);
     args.push('-i', vf, '-filter_complex', `[1:a]volume=0.35[m];[2:a]aresample=44100,adelay=${ms}|${ms},volume=1.5[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`, '-map', '0:v', '-map', '[a]');
+  }
+  if (voiceFile) {
+    const ms = Math.round((Number(job.data.speech && job.data.speech.start) || 0) * 1000);
+    args.push('-i', voiceFile, '-filter_complex', `[1:a]volume=0.28[m];[2:a]aresample=44100,adelay=${ms}|${ms},volume=1.4[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`, '-map', '0:v', '-map', '[a]');
   }
   if (talk) {
     /* the voice comes from the talking clip itself, so lips and sound stay together */
@@ -155,7 +164,7 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
   await done;
   if (talk) talk.close();
   await fs.rm(tmp, { recursive: true, force: true });
-  return { file: outFile, seconds, frames, ms: Date.now() - started, voiced: !!voice || !!talk, talked: !!talk };
+  return { file: outFile, seconds, frames, ms: Date.now() - started, voiced: !!voice || !!talk || !!voiceFile, talked: !!talk || !!voiceFile };
 }
 
 /* A small queue so renders never use more than a few cores at once, and the same video is never made twice. */
@@ -172,7 +181,7 @@ export function createRenderer({ dir, concurrency = Math.max(1, os.cpus().length
   };
   /* with a voice service the same job sounds different, so the key changes too */
   const voiced = !!(voiceUrl || speak);
-  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiced && speechFor(job) && !job.talkFile ? '|voice' : '')).digest('hex').slice(0, 32);
+  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiced && speechFor(job) && !job.talkFile && !job.data.look ? '|voice' : '')).digest('hex').slice(0, 32);
   return {
     keyOf,
     queued: () => waiting.length + running,

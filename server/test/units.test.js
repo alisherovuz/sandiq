@@ -125,3 +125,30 @@ test('music box: a real WAV of the asked length', () => {
   assert.equal(wav.readUInt32LE(24), 44100);
   assert.equal(wav.length, 44 + 2 * 44100 * 2);
 });
+
+test('lip sync: letters become mouth shapes, pauses close the mouth, any time finds its shape', async () => {
+  const C = (await import('node:module')).createRequire(import.meta.url)('../../web/js/character.js');
+  assert.deepEqual(['a', 'o', "o'", 'u', 'e', 'i', 'm', 'b', 'f', 'v', 'l', 'n', 'k', 'а', 'о', 'у', 'м'].map((c) => C.letterShape(c)), ['a', 'o', 'o', 'u', 'e', 'i', 'm', 'm', 'f', 'f', 'l', 'l', 'i', 'a', 'o', 'u', 'm']);
+  const al = { characters: [...'Ma ma'], character_start_times_seconds: [0, 0.1, 0.2, 0.5, 0.6], character_end_times_seconds: [0.1, 0.2, 0.5, 0.6, 0.7] };
+  const vis = C.visemesFromAlignment(al, 1);
+  assert.deepEqual(vis, [[1, 'm'], [1.1, 'a'], [1.2, 'rest'], [1.5, 'm'], [1.6, 'a'], [1.75, 'rest']]);
+  assert.equal(C.shapeAt(vis, 0.5), 'rest');
+  assert.equal(C.shapeAt(vis, 1.15), 'a');
+  assert.equal(C.shapeAt(vis, 1.3), 'rest');
+  assert.equal(C.shapeAt(vis, 9), 'rest');
+  assert.deepEqual(C.ORDER, ['toshkent', 'otkritka', 'bolajon', 'olov', 'kumush', 'ayaz']);
+});
+
+test('the six looks all draw, at any moment, in every pose', async () => {
+  const { setupRender } = await import('../src/render.js');
+  await setupRender();
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const C = (await import('node:module')).createRequire(import.meta.url)('../../web/js/character.js');
+  const c = createCanvas(720, 1280), ctx = c.getContext('2d');
+  for (const look of C.ORDER) for (const pose of [{}, { t: 3, arm: 1, wave: 2, shape: 'o', open: 1, blink: 1, smile: 1, zoom: 1.1, tilt: -1, sway: 1, glow: 1 }]) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    C.draw(ctx, look, pose);
+    const px = ctx.getImageData(360, 600, 1, 1).data;
+    assert.ok(px[3] === 255, look + ' painted the face');
+  }
+});

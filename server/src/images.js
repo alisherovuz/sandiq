@@ -8,6 +8,7 @@ import { say } from './texts.js';
 const require = createRequire(import.meta.url);
 const Chest = require('../../web/js/chest.js');
 const Anim = require('../../web/js/anim.js');
+const Char = require('../../web/js/character.js');
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
@@ -142,6 +143,25 @@ export async function shareCardJpeg({ name, skin, count, lang }) {
   x.fillStyle = '#1E1C24'; rr(x, W / 2 - tw / 2, 822, tw, 50, 25); x.fill();
   x.fillStyle = '#FFFFFF'; x.fillText(tag, W / 2, 856);
   return c.encode('jpeg', 88);
+}
+
+/* The six Qorbobo looks in a 3 x 2 grid with their names, for picking one in the chat. */
+export async function lookGridJpeg(lang, names) {
+  await setupRender();
+  const tw = 320, th = 569, pad = 20, lab = 58;
+  const W = tw * 3 + pad * 4, H = (th + lab) * 2 + pad * 3;
+  const c = createCanvas(W, H), x = c.getContext('2d');
+  x.fillStyle = '#F3F4F7'; x.fillRect(0, 0, W, H);
+  const f = createCanvas(Char.W, Char.H), fx = f.getContext('2d');
+  Char.ORDER.forEach((look, i) => {
+    fx.setTransform(1, 0, 0, 1, 0, 0);
+    Char.draw(fx, look, { t: 1.2, arm: 1, wave: 0.6, shape: 'smile', smile: 0.5, glow: 0.5, breath: 0, lang });
+    const col = i % 3, row = Math.floor(i / 3);
+    const ox = pad + col * (tw + pad), oy = pad + row * (th + lab + pad);
+    x.save(); rr(x, ox, oy, tw, th, 22); x.clip(); x.drawImage(f, ox, oy, tw, th); x.restore();
+    x.fillStyle = '#1E1C24'; x.font = '600 30px Onest'; x.textAlign = 'left'; x.fillText(`${i + 1}. ${names[look] || look}`, ox + 6, oy + th + 42);
+  });
+  return c.encode('jpeg', 86);
 }
 
 export const publicFile = (p) => path.resolve(p);

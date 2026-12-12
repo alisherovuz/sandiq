@@ -1,8 +1,10 @@
-/* The words Qorbobo says at the start of every video. One clip per name serves all video types. */
+/* The words Qorbobo says at the start of every video, with the child's name three times.
+   One recording per name serves every video type and every look. */
+const jon = (n) => (/(jon|xon|oy)$/i.test(n) ? n : n + 'jon');
 export const TALK = {
-  uz: (n) => `Assalomu alaykum, ${n}! Men Qorbobo. Bu yil sen juda yaxshi bola bo'lding. Yangi yiling muborak bo'lsin!`,
-  ru: (n) => `Здравствуй, ${n}! Я Корбобо. Я весь год смотрел на тебя и очень тобой горжусь. С Новым годом!`,
-  en: (n) => `Hello, ${n}! I am Qorbobo. You have been so good this year. Happy New Year!`,
+  uz: (n) => `Assalomu alaykum, ${jon(n)}! Men Qorboboman. Chimyon tog'laridan senga salom olib keldim. ${n}, bu yil sen juda yaxshi bola bo'lding, men hammasini ko'rib turdim. Yangi yiling muborak bo'lsin, ${jon(n)}!`,
+  ru: (n) => `Здравствуй, ${n}! Я Корбобо. Я пришёл к тебе с самых снежных гор. ${n}, я весь год смотрел на тебя и очень тобой горжусь. С Новым годом, ${n}!`,
+  en: (n) => `Hello, ${n}! I am Qorbobo. I came all the way from the snowy mountains to see you. ${n}, I watched you all year, and I am so proud of you. Happy New Year, ${n}!`,
 };
 
 /* Everything the bot says, in Uzbek, Russian and English, plus the letter text bank. */
@@ -66,6 +68,8 @@ const T = {
     'tb.again': '💌 Yana tabrik',
     'tb.shareText': 'Senga tabrik bor, konvertni och',
     /* qorbobo */
+    'qb.look': "Qaysi Qorbobo kelsin? Bittasini tanlang 👇",
+    'qb.looks': { toshkent: 'Toshkent Qorbobosi', otkritka: 'Otkritka', bolajon: 'Bolajon', olov: 'Olov yonida', kumush: 'Kumush', ayaz: 'Ayaz Ata' },
     'qb.name': "Farzandingizning ismi nima? Yozib yuboring.\n\nQorbobo videoda shu ismni aytadi.",
     'qb.making': (p) => `⏳ Qorbobo ${p.name} uchun video tayyorlayapti. 10-20 soniya.`,
     'qb.free': (p) => `${p.name} uchun Qorbobo videosi tayyor! 🎄\n\nQorbobo yana guvohnoma, sovg'a qutisi va shaxsiy xat tayyorlay oladi.`,
@@ -175,6 +179,8 @@ const T = {
     'tb.shareLive': '📤 Отправить живую ссылку',
     'tb.again': '💌 Ещё открытку',
     'tb.shareText': 'Для тебя открытка, открой конверт',
+    'qb.look': 'Какой Корбобо придёт? Выберите 👇',
+    'qb.looks': { toshkent: 'Ташкентский', otkritka: 'Открытка', bolajon: 'Малыш', olov: 'У камина', kumush: 'Серебряный', ayaz: 'Аяз Ата' },
     'qb.name': 'Как зовут вашего ребёнка? Напишите имя.\n\nКорбобо назовёт его в видео.',
     'qb.making': (p) => `⏳ Корбобо готовит видео для ${p.name}. 10-20 секунд.`,
     'qb.free': (p) => `Видео от Корбобо для ${p.name} готово! 🎄\n\nКорбобо может сделать ещё грамоту, коробку с подарком и личное письмо.`,
@@ -282,6 +288,8 @@ const T = {
     'tb.shareLive': '📤 Send the live link',
     'tb.again': '💌 Another card',
     'tb.shareText': 'A card for you, open the envelope',
+    'qb.look': 'Which Qorbobo should come? Pick one 👇',
+    'qb.looks': { toshkent: 'Tashkent', otkritka: 'Postcard', bolajon: 'Little ones', olov: 'Fireside', kumush: 'Silver', ayaz: 'Ayaz Ata' },
     'qb.name': "What is your child's name? Type it.\n\nQorbobo says this name in the video.",
     'qb.making': (p) => `⏳ Qorbobo is making a video for ${p.name}. 10 to 20 seconds.`,
     'qb.free': (p) => `Qorbobo's video for ${p.name} is ready! 🎄\n\nQorbobo can also make a certificate, a gift box and a personal letter.`,

@@ -666,7 +666,79 @@
 
   /* A talking Qorbobo in front: data.talk = seconds of the lip-synced clip. The server feeds its frames
      through env.images.talk (a canvas it repaints every frame), then the usual animation follows. */
+  function charLib(env) {
+    if (env && env.Character) return env.Character;
+    if (typeof SandiqCharacter !== 'undefined') return SandiqCharacter; /* eslint-disable-line no-undef */
+    if (typeof require === 'function') { try { return require('./character.js'); } catch (e) { return null; } }
+    return null;
+  }
+
+  /* Qorbobo drawn in code talks first: data.look picks one of six looks; data.speech carries the voice timing
+     { start, dur, vis: [[t, shape]...], env: '0123..' loudness per 1/30 s }. Then the chosen video type follows. */
+  function qorboboCharacter(data, env, Char) {
+    const base = qorboboBase(data, env);
+    const kind = (QORBOBO.find((q) => q.id === data.kind) || QORBOBO[0]).id;
+    const L = QT[data.lang] || QT.uz;
+    const name = String(data.name || '').trim() || 'Madina';
+    const F = env.fonts || { hand: 'Caveat', serif: 'Prata', ui: 'Onest' };
+    const st = { F, env, id: 'qorbobo' };
+    const sp = data.speech && Array.isArray(data.speech.vis) ? data.speech : null;
+    const start = sp ? Number(sp.start) || 0.6 : 0.6;
+    const end = sp ? start + (Number(sp.dur) || 0) : 0;
+    const talk = Number(data.talk) || (sp ? end + 0.9 : 4.2);
+    const skip = { ism: 6.2, xat: 2.4 }[kind] || 0;
+    const r = rng(hash(name + data.look));
+    const blinks = []; for (let b = 0.9 + r(); b < talk + 1; b += 2.6 + r() * 2.4) { blinks.push(b); if (r() < 0.2) blinks.push(b + 0.32); }
+    const bump = (t, at, w) => { const x = (t - at) / w; return x < 0 || x > 1 ? 0 : Math.sin(x * Math.PI); };
+    function pose(t) {
+      let shape = 'rest', open = 0;
+      if (sp && t >= start && t <= end + 0.1) {
+        shape = Char.shapeAt(sp.vis, t);
+        if (sp.env) { const i = Math.floor((t - start) * 30); open = i >= 0 && i < sp.env.length ? Number(sp.env[i]) / 9 : 0; if (open < 0.06 && shape !== 'm') shape = 'rest'; }
+        else open = 0.8;
+      }
+      let blink = 0; for (const b of blinks) { const d = Math.abs(t - b); if (d < 0.07) blink = Math.max(blink, 1 - d / 0.07); }
+      const speaking = shape !== 'rest' ? 1 : 0;
+      return {
+        t, shape, open, blink, breath: t * 0.28,
+        arm: clamp(seg(t, 0.15, 0.6) - seg(t, 2.5, 3.0) + seg(t, talk - 1.9, talk - 1.5), 0, 1), wave: t * 7,
+        brow: 0.7 * bump(t, start - 0.2, 1.0) + 0.5 * bump(t, end - 1.3, 1.1),
+        smile: (sp ? (t < start ? 0.5 : 0.22) : 0.5) + 0.55 * seg(t, end - 0.3, end + 0.4),
+        tilt: 0.45 * Math.sin(t * 0.8) + 0.18 * Math.sin(t * 2.1), sway: 0.6 * Math.sin((t - 0.3) * 0.8),
+        nod: speaking * 0.5 * Math.sin(t * 4.3) * (0.4 + open), look: 0.15 * Math.sin(t * 0.37),
+        glow: 0.35 + 0.65 * Math.max(bump(t, start, 1.2), bump(t, end - 1.3, 1.3)),
+        zoom: lerp(1, 1.1, inOut(seg(t, 1.8, 3.6))), lang: data.lang, fontHand: F.hand,
+      };
+    }
+    return {
+      duration: talk + base.duration - skip,
+      talk,
+      pose,
+      draw(ctx, t) {
+        if (t < talk) {
+          Char.draw(ctx, data.look, pose(t));
+          const textA = 1 - seg(t, 3.8, 4.4);
+          if (textA > 0) {
+            ctx.save(); ctx.globalAlpha = textA;
+            ctx.fillStyle = grad(ctx, 0, H * 0.74, 0, H, ['rgba(10,12,40,0)', 'rgba(10,12,40,0.7)']); ctx.fillRect(0, H * 0.74, W, H * 0.26);
+            writeIn(ctx, L.hello, W / 2, H - 210, `500 46px ${F.hand}`, '#FFFFFF', seg(t, 0.3, 1.1));
+            writeIn(ctx, name + '!', W / 2, H - 100, `700 ${name.length > 9 ? 92 : 112}px ${F.hand}`, '#F6CF6A', seg(t, start + 0.4, start + 1.4));
+            ctx.restore();
+          }
+          watermark(ctx, st, true);
+          return;
+        }
+        base.draw(ctx, t - talk + skip);
+        if (kind !== 'ism') {
+          const flash = 1 - seg(t, talk, talk + 0.6);
+          if (flash > 0) { ctx.fillStyle = `rgba(255,246,225,${flash * 0.9})`; ctx.fillRect(0, 0, W, H); }
+        }
+      },
+    };
+  }
+
   function qorbobo(data, env) {
+    if (data.look) { const Char = charLib(env); if (Char) return qorboboCharacter(data, env, Char); }
     const base = qorboboBase(data, env);
     const talk = Number(data.talk) || 0;
     if (!talk || !env.images || !env.images.talk) return base;

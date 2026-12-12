@@ -49,7 +49,7 @@ if [ -n "$EL" ]; then
 fi
 
 echo
-echo "3. fal.ai (moves Qorbobo's lips). Make a key at fal.ai/dashboard/keys"
+echo "3. Optional: fal.ai, only if you want the photo Qorbobo instead of the drawn one (TALK_MODE=photo). Enter = skip"
 setkey FAL_KEY "$(ask 'fal.ai key' secret)"
 
 echo

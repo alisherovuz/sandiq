@@ -14,6 +14,21 @@ export async function mediaSeconds(file) {
   return Math.round(Number(stdout.trim()) * 100) / 100;
 }
 
+/* How loud the voice is, 30 times a second, as digits 0..9 (the mouth opens with it). */
+export async function loudness(file, fps = 30) {
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
+  const per = Math.round(8000 / fps), n = Math.floor(stdout.length / 2);
+  const rms = [];
+  for (let i = 0; i < n; i += per) {
+    let sum = 0, c = 0;
+    for (let j = i; j < Math.min(n, i + per); j++) { const v = stdout.readInt16LE(j * 2) / 32768; sum += v * v; c++; }
+    rms.push(Math.sqrt(sum / Math.max(c, 1)));
+  }
+  const sorted = rms.slice().sort((a, b) => a - b);
+  const peak = Math.max(sorted[Math.floor(sorted.length * 0.95)] || 0, 1e-4); /* the 95th percentile, so one loud click does not shrink the rest */
+  return rms.map((v) => Math.min(9, Math.round((v / peak) * 9))).join('');
+}
+
 export function createTalker({ config, dir, fetchImpl = fetch, log = console, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const talkDir = path.join(dir, 'talk');
   const inflight = new Map();
@@ -139,7 +154,54 @@ export function createTalker({ config, dir, fetchImpl = fetch, log = console, sl
     return p;
   }
 
+  /* Voice with the timing of every letter, for lip sync. ElevenLabs gives the timings; another voice service
+     gives audio only, and the mouth then follows the loudness and the letters spread over the time.
+     Kept on disk: <key>.audio and <key>.json. Returns { file, seconds, alignment, env } or null. */
+  async function speakTimed(speech, { free = false } = {}) {
+    if (!voiceEnabled() || !speech) return null;
+    const key = crypto.createHash('sha256').update(['timed', config.voiceUrl ? 'v:' + config.voiceUrl : 'e:' + config.elevenVoice + ':' + config.elevenModel, speech.lang, speech.text].join('|')).digest('hex').slice(0, 32);
+    const file = path.join(dir, 'voice', key + '.audio'), meta = path.join(dir, 'voice', key + '.json');
+    try { const m = JSON.parse(await fs.readFile(meta, 'utf8')); await fs.access(file); return Object.assign({ file, cached: true }, m); } catch { /* not made yet */ }
+    if (inflight.has('t' + key)) return inflight.get('t' + key);
+    if (free && !allowFree()) return null;
+    const p = (async () => {
+      try {
+        let buf, alignment = null;
+        if (config.voiceUrl) buf = (await voice(speech.text, speech.lang)).buf;
+        else {
+          const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(await elevenVoiceId())}/with-timestamps?output_format=mp3_44100_128`;
+          const res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'xi-api-key': config.elevenKey }, body: JSON.stringify({ text: speech.text, model_id: config.elevenModel }) });
+          if (!res.ok) throw new Error('ElevenLabs answered ' + res.status + ' ' + (await res.text()).slice(0, 200));
+          const j = await res.json();
+          buf = Buffer.from(j.audio_base64 || '', 'base64');
+          alignment = j.alignment || j.normalized_alignment || null;
+        }
+        if (!buf || buf.length < 1000) throw new Error('the voice came back empty');
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, buf);
+        const seconds = await mediaSeconds(file);
+        const m = { seconds, alignment, env: await loudness(file) };
+        await fs.writeFile(meta, JSON.stringify(m));
+        return Object.assign({ file, cached: false }, m);
+      } catch (e) {
+        log.error('timed voice failed', e.message);
+        return null;
+      } finally {
+        inflight.delete('t' + key);
+      }
+    })();
+    inflight.set('t' + key, p);
+    return p;
+  }
+
   const has = async (speech) => { if (!enabled() || !speech) return false; try { await fs.access(path.join(talkDir, keyOf(speech) + '.mp4')); return true; } catch { return false; } };
 
-  return { enabled, voiceEnabled, clip, has, keyOf, speak };
+  /* is the timed voice for these words already made? (then the video comes quickly) */
+  const hasTimed = async (speech) => {
+    if (!voiceEnabled() || !speech) return false;
+    const key = crypto.createHash('sha256').update(['timed', config.voiceUrl ? 'v:' + config.voiceUrl : 'e:' + config.elevenVoice + ':' + config.elevenModel, speech.lang, speech.text].join('|')).digest('hex').slice(0, 32);
+    try { await fs.access(path.join(dir, 'voice', key + '.json')); return true; } catch { return false; }
+  };
+
+  return { enabled, voiceEnabled, clip, has, keyOf, speak, speakTimed, hasTimed };
 }

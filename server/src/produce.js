@@ -2,6 +2,10 @@
 import { say, greeting, TALK } from './texts.js';
 import { VIDEOS, PRODUCTS, fmtSom } from './config.js';
 import { randomId } from './auth.js';
+import { createRequire } from 'node:module';
+
+const Char = createRequire(import.meta.url)('../../web/js/character.js');
+export const LOOKS = Char.ORDER;
 
 export const VIDEO_ICON = { ism: '🎅', guvohnoma: '📜', sovga: '🎁', xat: '✉️', qongiroq: '📞' };
 const SAMPLE_NAME = { uz: 'Madina', ru: 'Мадина', en: 'Madina' };
@@ -46,16 +50,35 @@ export function createProducer({ db, tg, studio, config, talker = null, log = co
   const priceOf = (kind) => PRODUCTS['video:' + kind] || 0;
   const priceText = (kind) => (priceOf(kind) ? fmtSom(priceOf(kind)) : '');
 
-  /* The job for a video: when the talking clip exists (or can be made now), Qorbobo speaks the name with moving lips. */
-  async function qorboboJob(lang, kind, name, { free = false } = {}) {
-    const job = { type: 'qorbobo', data: { kind, name, lang } };
-    if (talker && talker.enabled()) {
+  /* The job for a video. By default Qorbobo is drawn in code (one of six looks) and speaks with the voice,
+     his lips following every letter. TALK_MODE=photo uses the lip-synced photo clip from fal.ai instead. */
+  const photoMode = () => config.talkMode === 'photo' && talker && talker.enabled();
+  async function qorboboJob(lang, kind, name, { free = false, look } = {}) {
+    if (photoMode()) {
+      const job = { type: 'qorbobo', data: { kind, name, lang } };
       const clip = await talker.clip(talkSpeech(lang, name), { free });
       if (clip) { job.data.talk = clip.seconds; job.talkFile = clip.file; }
+      return job;
+    }
+    const job = { type: 'qorbobo', data: { kind, name, lang, look: LOOKS.includes(look) ? look : 'toshkent' } };
+    if (talker && talker.voiceEnabled()) {
+      const sp = talkSpeech(lang, name);
+      const v = await talker.speakTimed(sp, { free });
+      if (v) {
+        const start = 0.6;
+        const vis = v.alignment ? Char.visemesFromAlignment(v.alignment, start) : Char.visemesFromText(sp.text, start, v.seconds);
+        job.data.speech = { start, dur: Math.round(v.seconds * 100) / 100, vis, env: v.env };
+        job.data.talk = Math.round((start + v.seconds + 0.9) * 100) / 100;
+        job.voiceFile = v.file;
+      }
     }
     return job;
   }
-  const willWait = async (lang, name) => !!talker && talker.enabled() && !(await talker.has(talkSpeech(lang, name)));
+  const willWait = async (lang, name) => {
+    if (!talker) return false;
+    if (photoMode()) return !(await talker.has(talkSpeech(lang, name)));
+    return talker.voiceEnabled() && !(await talker.hasTimed(talkSpeech(lang, name)));
+  };
 
   /* the list of video types: one button each */
   function pickMarkup(lang) {
@@ -85,13 +108,13 @@ export function createProducer({ db, tg, studio, config, talker = null, log = co
     return withNotice(u.tg_id, wait ? say(lang, 'qb.makingTalk', { name }) : say(lang, 'qb.making', { name }), send);
   }
 
-  async function video(u, kind, child) {
+  async function video(u, kind, child, look) {
     const lang = u.lang;
     const titles = say(lang, 'qb.titles');
     const free = !priceOf(kind);
     const wait = await willWait(lang, child);
     return withNotice(u.tg_id, wait ? say(lang, 'qb.makingTalk', { name: child }) : say(lang, 'qb.making', { name: child }), async () => {
-      const job = await qorboboJob(lang, kind, child, { free });
+      const job = await qorboboJob(lang, kind, child, { free, look });
       const rows = [];
       if (config.inlineMode) rows.push([inlineShare(say(lang, 'qb.share'), 'v_' + studio.keyOf(job).slice(2))]);
       rows.push([{ text: say(lang, 'qb.more'), callback_data: 'm:qb' }, ...menuRow(lang)]);
@@ -150,7 +173,7 @@ export function createProducer({ db, tg, studio, config, talker = null, log = co
       const spec = order.payload && order.payload.tabrik;
       if (spec && u.tg_id) await tabrik(u, spec);
     } else if (kind === 'video') {
-      if (u.tg_id) await video(u, id, order.detail);
+      if (u.tg_id) await video(u, id, order.detail, order.payload && order.payload.look);
     }
   }
 

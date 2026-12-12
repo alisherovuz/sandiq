@@ -5,6 +5,8 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 import { createTalker } from '../src/talk.js';
 import { loadConfig } from '../src/config.js';
 import { renderMp4 } from '../src/render.js';
@@ -17,6 +19,9 @@ function fakeTalkingClip(file, seconds = 3) {
   return fs.readFile(file);
 }
 
+/* two seconds of a tone that gets louder and softer, so the loudness has a shape */
+const tone = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*220*t)*abs(sin(2*PI*1.5*t))':d=2", '-ar', '22050', '-f', 'wav', '-']);
+
 async function rig(env = {}, { failVoice = false } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sandiq-talk-'));
   const clip = await fakeTalkingClip(path.join(dir, 'answer.mp4'));
@@ -28,6 +33,10 @@ async function rig(env = {}, { failVoice = false } = {}) {
     calls.push({ url, opts });
     if (url === 'https://voice.test/speak') return failVoice ? reply(500, 'down', 'text/plain') : reply(200, Buffer.from('ID3fake-mp3'), 'audio/mpeg');
     if (url === 'https://api.elevenlabs.io/v1/voices') return opts.headers['xi-api-key'] === 'el-key' ? reply(200, { voices: [{ voice_id: 'Premade0000000000001', name: 'Rachel' }, { voice_id: 'CloneSandiq000000001', name: 'Sandiq' }] }) : reply(401, { detail: 'bad key' });
+    if (url.includes('/with-timestamps')) {
+      const letters = [...JSON.parse(opts.body).text];
+      return reply(200, { audio_base64: tone.toString('base64'), alignment: { characters: letters, character_start_times_seconds: letters.map((c, i) => i * 0.08), character_end_times_seconds: letters.map((c, i) => (i + 1) * 0.08) } });
+    }
     if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) return reply(200, Buffer.alloc(4000, 7), 'audio/mpeg');
     if (url === 'https://queue.fal.run/veed/fabric-1.0') return reply(200, { request_id: 'r1', status_url: 'https://queue.fal.run/s/r1', response_url: 'https://queue.fal.run/r/r1' });
     if (url === 'https://queue.fal.run/s/r1') return reply(200, { status: ++polls < 2 ? 'IN_PROGRESS' : 'COMPLETED' });
@@ -124,4 +133,35 @@ test('a cloned voice can be given by its name, and without lip sync the voice al
 
   const wrong = await rig({ VOICE_URL: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'nobody' });
   assert.equal(await wrong.talker.speak({ lang: 'uz', text: 'Salom!' }), null, 'an unknown voice name never stops the video');
+});
+
+test('the timed voice: letter timings from ElevenLabs and loudness 30 times a second, made once per name', async () => {
+  const { talker, calls } = await rig({ VOICE_URL: '', FAL_KEY: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'sandiq' });
+  const speech = { lang: 'uz', text: 'Salom, Madinajon!' };
+  assert.equal(await talker.hasTimed(speech), false);
+  const v = await talker.speakTimed(speech);
+  assert.ok(v.seconds > 1.9 && v.seconds < 2.1, 'seconds ' + v.seconds);
+  assert.deepEqual(v.alignment.characters.slice(0, 5), ['S', 'a', 'l', 'o', 'm']);
+  assert.ok(Math.abs(v.env.length - 60) <= 1, 'one digit per 1/30 s: ' + v.env.length);
+  assert.match(v.env, /^[0-9]+$/);
+  assert.ok(v.env.includes('9') && /[0-2]/.test(v.env), 'loud and quiet moments: ' + v.env);
+  assert.ok(calls.some((c) => c.url === 'https://api.elevenlabs.io/v1/text-to-speech/CloneSandiq000000001/with-timestamps?output_format=mp3_44100_128'));
+  const n = calls.length;
+  const again = await talker.speakTimed(speech);
+  assert.equal(again.cached, true);
+  assert.equal(calls.length, n, 'not paid for twice');
+  assert.equal(await talker.hasTimed(speech), true);
+});
+
+test('a drawn Qorbobo video: he talks with the voice file under him, then the video type follows', async () => {
+  const { talker, dir } = await rig({ VOICE_URL: '', FAL_KEY: '', ELEVENLABS_API_KEY: 'el-key', ELEVENLABS_VOICE_ID: 'sandiq' });
+  const C = (await import('node:module')).createRequire(import.meta.url)('../../web/js/character.js');
+  const text = 'Salom, Madinajon!';
+  const v = await talker.speakTimed({ lang: 'uz', text });
+  const job = { type: 'qorbobo', data: { kind: 'sovga', name: 'Madina', lang: 'uz', look: 'kumush', speech: { start: 0.6, dur: v.seconds, vis: C.visemesFromAlignment(v.alignment, 0.6), env: v.env }, talk: 0.6 + v.seconds + 0.9 } , voiceFile: v.file };
+  const r = await renderMp4(job, path.join(dir, 'drawn.mp4'), { fps: 6, scale: 0.3 });
+  assert.equal(r.talked, true);
+  assert.ok(r.seconds > job.data.talk + 10, 'talk, then the gift box: ' + r.seconds);
+  const loud = (from) => Number(/mean_volume: (-?[\d.]+) dB/.exec(require('node:child_process').spawnSync('ffmpeg', ['-v', 'info', '-ss', String(from), '-t', '1', '-i', r.file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)[1]);
+  assert.ok(loud(0.9) > loud(job.data.talk + 4) + 3, 'the voice is heard while he talks');
 });

@@ -6,7 +6,8 @@ import { say, pickLang, ADMIN, letterText } from './texts.js';
 import { loadUser, owns, openChest, deleteUser } from './core.js';
 import { cleanName, cleanText, moderate } from './moderation.js';
 import { randomId } from './auth.js';
-import { bannerJpeg, bannerKey, designGridJpeg, daysLeft } from './images.js';
+import { bannerJpeg, bannerKey, designGridJpeg, daysLeft, lookGridJpeg } from './images.js';
+import { LOOKS } from './produce.js';
 import { writeLetter } from './writer.js';
 
 /* The few Telegram calls the rest of the server needs, so tests can swap them for a recorder. */
@@ -232,13 +233,19 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
           if (studio.busy()) return ctx.reply(say(lang, 'busy'));
           return producer.sample(u, b);
         }
-        /* "make it for my child": ask the name (older messages had qb:buy:<type>) */
+        /* "make it for my child": first which Qorbobo, then the name (older messages had qb:buy:<type>) */
         if ((a === 'c' || a === 'buy') && ready(b)) {
-          await setFlow(u, { step: 'qb_name', qbKind: b });
+          await setFlow(u, { step: '', qbKind: b });
+          const names = say(lang, 'qb.looks');
+          const buttons = LOOKS.map((l, i) => ({ text: `${i + 1}. ${names[l]}`, callback_data: 'qb:l:' + l }));
+          return studio.photo(ctx.chat.id, 'looks:v1:' + lang, () => lookGridJpeg(lang, names), { caption: say(lang, 'qb.look'), reply_markup: { inline_keyboard: pairs(buttons) } });
+        }
+        if (a === 'l' && LOOKS.includes(b) && u.flow && ready(u.flow.qbKind)) {
+          await setFlow(u, { step: 'qb_name', qbLook: b });
           const child = u.flow && u.flow.child;
           return ctx.reply(say(lang, 'qb.name'), child ? { reply_markup: { inline_keyboard: [[{ text: say(lang, 'qb.nameSame', { name: child }), callback_data: 'qb:n' }]] } } : undefined);
         }
-        if (a === 'n' && u.flow && u.flow.child && ready(u.flow.qbKind)) return makeQorbobo(ctx, u, u.flow.qbKind, u.flow.child);
+        if (a === 'n' && u.flow && u.flow.child && ready(u.flow.qbKind)) return makeQorbobo(ctx, u, u.flow.qbKind, u.flow.child, u.flow.qbLook);
         if (a === 'samples') return producer.pick(u);
         return null;
       }
@@ -261,15 +268,15 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
   });
 
   /* free: made right away. paid: made once the payment is confirmed. */
-  async function makeQorbobo(ctx, u, kind, child) {
+  async function makeQorbobo(ctx, u, kind, child, look) {
     const lang = u.lang;
     await setFlow(u, { child, step: '' });
     const price = PRODUCTS['video:' + kind];
-    if (price && !owns(u, 'video:' + kind, child)) return buy(ctx, u, 'video:' + kind, child);
+    if (price && !owns(u, 'video:' + kind, child)) return buy(ctx, u, 'video:' + kind, child, { look: look || 'toshkent' });
     if (price) await ctx.reply(say(lang, 'qb.have'));
     else if (!allow('qb:' + u.id, LIMITS.videosPerDay)) return ctx.reply(say(lang, 'limit'));
     if (studio.busy()) return ctx.reply(say(lang, 'busy'));
-    return producer.video(u, kind, child);
+    return producer.video(u, kind, child, look);
   }
 
   /* ---------- typed answers ---------- */
@@ -290,7 +297,7 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
       const child = cleanName(text, 24);
       if (child.length < 2 || moderate(child, { minLength: 0 }) !== 'ok') return ctx.reply(say(lang, 'name.bad'));
       const kind = VIDEOS.some((v) => v.id === u.flow.qbKind && !v.soon) ? u.flow.qbKind : 'ism';
-      return makeQorbobo(ctx, u, kind, child);
+      return makeQorbobo(ctx, u, kind, child, u.flow.qbLook);
     }
     if (!u.slug) return onboard(ctx, u);
     if (step === 'tb_name') {

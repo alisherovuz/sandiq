@@ -201,7 +201,7 @@ test('Qorbobo: one button per video type, each shows its sample, then "make it f
 
     /* a paid type: its sample, with a button to make the same one */
     await w.tap(620, 'qb:t:guvohnoma');
-    assert.deepEqual(w.jobs[0], { type: 'qorbobo', data: { kind: 'guvohnoma', name: 'Madina', lang: 'uz' } });
+    assert.deepEqual(w.jobs[0], { type: 'qorbobo', data: { kind: 'guvohnoma', name: 'Madina', lang: 'uz', look: 'toshkent' } });
     const sample = w.last('sendVideo');
     assert.match(sample.payload.caption, /^Namuna: "Yaxshi bola guvohnomasi"\n\nQorbobo tabriklaydi/);
     assert.match(sample.payload.caption, /Narxi: 9 900 so'm\./);
@@ -211,9 +211,15 @@ test('Qorbobo: one button per video type, each shows its sample, then "make it f
     await w.tap(620, 'qb:t:ism');
     assert.equal(w.buttons(w.last('sendVideo'))[0].text, '✨ Bepul yaratish');
     await w.tap(620, 'qb:c:ism');
+    /* which Qorbobo: a picture of six looks, one button each */
+    const grid = w.last('sendPhoto');
+    assert.match(grid.payload.caption, /^Qaysi Qorbobo kelsin\?/);
+    assert.deepEqual(w.buttons(grid).map((x) => x.callback_data), ['qb:l:toshkent', 'qb:l:otkritka', 'qb:l:bolajon', 'qb:l:olov', 'qb:l:kumush', 'qb:l:ayaz']);
+    assert.equal(w.buttons(grid)[0].text, '1. Toshkent Qorbobosi');
+    await w.tap(620, 'qb:l:otkritka');
     assert.match(w.last('sendMessage').payload.text, /^Farzandingizning ismi nima\?/);
     await w.say(620, 'Soliha');
-    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz' } });
+    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz', look: 'otkritka' } });
     const v = w.last('sendVideo');
     assert.match(v.payload.caption, /^Soliha uchun Qorbobo videosi tayyor!/);
     assert.deepEqual(w.buttons(v).map((x) => x.callback_data), ['m:qb', 'm:menu']);
@@ -224,6 +230,7 @@ test('Qorbobo: one button per video type, each shows its sample, then "make it f
     /* a paid one for the same child: the name is one tap, then the card payment */
     const made = w.jobs.length;
     await w.tap(620, 'qb:c:sovga');
+    await w.tap(620, 'qb:l:kumush');
     assert.deepEqual(w.buttons(w.last('sendMessage')).map((x) => [x.text, x.callback_data]), [['🧒 Soliha uchun', 'qb:n']]);
     await w.tap(620, 'qb:n');
     assert.match(w.last('sendMessage').payload.text, /^Sovg'a qutisi \(Soliha uchun\)\nNarxi: 14 900 so'm/);
@@ -235,12 +242,14 @@ test('Qorbobo: one button per video type, each shows its sample, then "make it f
 
     /* a typed name for a paid type, approved: the video is made and sent by itself */
     await w.tap(620, 'qb:buy:xat');
+    await w.tap(620, 'qb:l:ayaz');
     await w.say(620, 'Ali');
     assert.match(w.last('sendMessage').payload.text, /^Qorbobo xati \(Ali uchun\)/);
     await w.photo(620);
     const o2 = (await s.db.query("SELECT * FROM orders WHERE item = 'video:xat'")).rows[0];
     await w.tap(900, 'adm:ok:' + o2.id);
-    assert.deepEqual(w.jobs.at(-1).data, { kind: 'xat', name: 'Ali', lang: 'uz' });
+    assert.deepEqual(w.jobs.at(-1).data, { kind: 'xat', name: 'Ali', lang: 'uz', look: 'ayaz' });
+    assert.deepEqual(o2.payload, { look: 'ayaz' }, 'the look waits in the order until the payment is approved');
     assert.match(w.last('sendVideo').payload.caption, /^Ali uchun "Qorbobo xati" tayyor!/);
   } finally { await s.close(); }
 });
@@ -252,24 +261,49 @@ test('Qorbobo from a shared video: /start qb opens the video list for a new pers
     await w.say(640, '/start qb', 'ru', 'Olga');
     assert.match(w.last('sendMessage').payload.text, /^🎅 Какое видео пришлёт Корбобо\?/);
     await w.tap(640, 'qb:c:ism');
+    assert.match(w.last('sendPhoto').payload.caption, /^Какой Корбобо придёт\?/);
+    await w.tap(640, 'qb:l:bolajon');
     await w.say(640, 'Миша');
-    assert.deepEqual(w.jobs.at(-1).data, { kind: 'ism', name: 'Миша', lang: 'ru' });
+    assert.deepEqual(w.jobs.at(-1).data, { kind: 'ism', name: 'Миша', lang: 'ru', look: 'bolajon' });
     assert.equal((await w.user(640)).slug, null, 'no chest was needed');
   } finally { await s.close(); }
 });
 
-test('talking Qorbobo: with a lip-synced clip the job carries it, and the wait note says so', async () => {
+test('talking Qorbobo drawn in code: the voice timing becomes mouth shapes, and the wait note says so', async () => {
   const s = await setup();
   try {
     const asked = [];
-    const talker = { enabled: () => true, has: async () => false, clip: async (speech, o) => { asked.push([speech, o]); return { file: '/tmp/talk-x.mp4', seconds: 5.6 }; } };
+    const letters = [...'Salom, Soliha'];
+    const talker = {
+      enabled: () => false, voiceEnabled: () => true, hasTimed: async () => false,
+      speakTimed: async (speech, o) => { asked.push([speech, o]); return { file: '/tmp/voice-x.audio', seconds: 6.5, env: '0369963000', alignment: { characters: letters, character_start_times_seconds: letters.map((c, i) => i * 0.1), character_end_times_seconds: letters.map((c, i) => (i + 1) * 0.1) } }; },
+    };
     const w = await world(s, { talker });
     await onboard(w, 650, 'uz', 'Nurbek');
-    await w.tap(650, 'qb:c:ism');
+    await w.tap(650, 'qb:c:ism'); await w.tap(650, 'qb:l:olov');
     await w.say(650, 'Soliha');
-    assert.deepEqual(asked.at(-1), [{ lang: 'uz', text: "Assalomu alaykum, Soliha! Men Qorbobo. Bu yil sen juda yaxshi bola bo'lding. Yangi yiling muborak bo'lsin!" }, { free: true }]);
-    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz', talk: 5.6 }, talkFile: '/tmp/talk-x.mp4' });
+    assert.equal(asked.at(-1)[0].text, "Assalomu alaykum, Solihajon! Men Qorboboman. Chimyon tog'laridan senga salom olib keldim. Soliha, bu yil sen juda yaxshi bola bo'lding, men hammasini ko'rib turdim. Yangi yiling muborak bo'lsin, Solihajon!");
+    assert.deepEqual(asked.at(-1)[1], { free: true });
+    const job = w.jobs.at(-1);
+    assert.equal(job.voiceFile, '/tmp/voice-x.audio');
+    assert.equal(job.data.look, 'olov');
+    assert.equal(job.data.talk, 8);
+    assert.equal(job.data.speech.start, 0.6);
+    assert.equal(job.data.speech.env, '0369963000');
+    assert.deepEqual(job.data.speech.vis.slice(0, 4), [[0.6, 'i'], [0.7, 'a'], [0.8, 'l'], [0.9, 'o']]);
     assert.ok(w.sent('sendMessage').some((c) => /ismini aytib gapiryapti/.test(c.payload.text)));
+  } finally { await s.close(); }
+});
+
+test('TALK_MODE=photo: the lip-synced photo clip is used instead of the drawing', async () => {
+  const s = await setup({ talkMode: 'photo' });
+  try {
+    const talker = { enabled: () => true, voiceEnabled: () => true, has: async () => true, clip: async () => ({ file: '/tmp/talk-x.mp4', seconds: 5.6 }) };
+    const w = await world(s, { talker });
+    await onboard(w, 652, 'uz', 'Nurbek');
+    await w.tap(652, 'qb:c:ism'); await w.tap(652, 'qb:l:toshkent');
+    await w.say(652, 'Soliha');
+    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz', talk: 5.6 }, talkFile: '/tmp/talk-x.mp4' });
   } finally { await s.close(); }
 });
 
@@ -282,7 +316,7 @@ test('sharing: with inline mode the buttons send the real video or picture into 
     const me = await w.user(660);
 
     /* a Qorbobo video: "send to family" carries the video itself */
-    await w.tap(660, 'qb:c:ism');
+    await w.tap(660, 'qb:c:ism'); await w.tap(660, 'qb:l:toshkent');
     await w.say(660, 'Soliha');
     const share = w.buttons(w.last('sendVideo'))[0];
     assert.equal(share.text, '📤 Oilaga yuborish');

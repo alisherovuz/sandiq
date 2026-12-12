@@ -71,6 +71,7 @@ export function loadConfig(env = process.env) {
     elevenModel: env.ELEVENLABS_MODEL || 'eleven_v3',
     falKey: env.FAL_KEY || '',
     falQueueUrl: (env.FAL_QUEUE_URL || 'https://queue.fal.run').replace(/\/$/, ''),
+    talkMode: env.TALK_MODE === 'photo' ? 'photo' : 'drawn',
     talkModel: env.TALK_MODEL || 'veed/fabric-1.0',
     talkParams: (() => { try { return JSON.parse(env.TALK_PARAMS || '{"resolution":"720p"}'); } catch { return { resolution: '720p' }; } })(),
     talkFreeNewPerDay: num(env.TALK_FREE_NEW_PER_DAY, 200),
