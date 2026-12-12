@@ -1,0 +1,24 @@
+{
+  "name": "sandiq-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sandiq: API, Telegram bot and notification worker",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "dev": "node --env-file-if-exists=.env --watch src/index.js",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "fastify": "^5.12.9",
+    "grammy": "^1.48.0",
+    "pg": "^8.23.1"
+  }
+}

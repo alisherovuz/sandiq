@@ -1,0 +1,17 @@
+# /etc/systemd/system/sandiq.service
+[Unit]
+Description=Sandiq server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=sandiq
+WorkingDirectory=/opt/sandiq/server
+ExecStart=/usr/bin/node --env-file=.env src/index.js
+Restart=always
+RestartSec=2
+Environment=NODE_ENV=production
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

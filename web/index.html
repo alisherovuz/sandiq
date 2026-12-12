@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sandiq</title>
+<meta name="claude:search" content="Sandiq is a New Year mini app for Telegram built around an Uzbek dowry chest that friends fill with sealed handwritten letters, opened on 1 January. It shows the chest in six skins, a story-style letter writing flow with wax seals, letters revealed as stories, and a live animated greeting card that opens like an envelope. Daylight winter look with paper, ink and handwriting. Also called a hidden letter box, a New Year wish chest or a Qorbobo letter app.">
+<meta name="theme-color" content="#DCE6F1">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<!--SANDIQ_CONFIG-->
+</head>
+<body>
+<div id="app" data-view="loading">
+  <div id="sky" aria-hidden="true"><canvas id="snow"></canvas></div>
+  <header id="top">
+    <span class="mark">Sandiq</span>
+    <span class="top-r">
+      <button type="button" id="lang" class="chip-btn" data-act="lang-cycle" aria-label="Til">UZ</button>
+      <button type="button" id="demo-btn" class="chip-btn is-demo" data-act="demo-toggle" hidden>Namuna</button>
+    </span>
+  </header>
+  <main id="view"></main>
+  <div id="layer" hidden></div>
+  <div id="sheet" hidden><div id="sheet-box" role="dialog" aria-modal="true"></div></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="js/i18n.js"></script>
+<script src="js/chest.js"></script>
+<script src="js/anim.js"></script>
+<script src="js/store.js"></script>
+<script src="js/story.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
