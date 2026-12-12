@@ -1,6 +1,6 @@
 # Sandiq
 
-A New Year bot for Telegram. The bot is the front door: a picture of your own chest and a few big buttons. Friends drop signed letters into your chest through your link, and everything opens on 1 January. Around the chest: animated greeting cards and Qorbobo videos with a child's name.
+A New Year bot for Telegram, everything in one place: Qorbobo videos that say a child's name, live animated greeting cards, and a letter chest that friends fill and you open on 1 January. Coming soon: a 2026 recap for Telegram accounts and channels. The bot is the front door: a banner and a few big buttons.
 
 ```
 web/      the mini app: chest, writing a letter, the 1 January stories, the live card (plain HTML, CSS, JavaScript)
@@ -11,13 +11,14 @@ server/   API, Telegram bot, payments, video rendering, notifications (Node 22, 
 
 ## What a person sees
 
-**In the bot.** `/start` asks three things in the chat: language, region, name. Then the menu: a banner with their own chest (their skin, their letter count, days left) and five buttons:
+**In the bot.** `/start` asks two things: language and name. Then the menu: a banner listing everything the bot does (with their own chest, letter count and days left) and these buttons:
 
-1. **Sandig'imni ochish**: opens the mini app on their chest.
-2. **Tabrik yasash**: the bot asks who it is for, their name, the tone, shows a text (another one, or write your own), then a grid of six designs. A few seconds later an animated video arrives: the envelope comes in, the wax seal breaks, the letter unfolds and writes itself, with music. Plus a live link where the friend opens the envelope themselves.
-3. **Qorbobodan video**: the bot asks the child's name and sends the free video at once. Then it offers three paid videos, with samples to watch first.
-4. **Do'stlarga yuborish**: shares the chest link.
-5. **Til**: language.
+1. **Qorbobodan video**: one button per video type. A tap sends that type's sample; under it, "Farzandim uchun yaratish" asks the child's name. The free one is made at once; a paid one shows the price and the card to pay to, and is made by itself once the payment is approved. Works without a chest, so parents who come from a shared video are asked nothing else.
+2. **Jonli tabrik yasash**: the bot asks who it is for, their name, the tone, shows a text (another one, or write your own), then a grid of six designs. A few seconds later an animated video arrives: the envelope comes in, the wax seal breaks, the letter unfolds and writes itself, with music. Plus a live link where the friend opens the envelope themselves.
+3. **Xatlar sandig'im**: opens the mini app on their chest.
+4. **2026 yakunim**: "coming soon" for now. **Til**: language.
+
+**Sharing sends pictures, not bare links.** With inline mode on (BotFather, `/setinline`), "Oilaga yuborish" under a Qorbobo video sends the video itself into the chat the person picks, with a button "Farzandimga ham video" that brings the next parent in. A tabrik is shared as its video with a button that opens it live. Sharing the chest from the mini app sends a picture with the owner's name, chest and letter count, and a "Xat tashlash" button (Telegram's prepared messages; older Telegram apps get the plain link).
 
 **In the mini app.** One screen: the chest, the count, the countdown, one button, six skins to pick from. A friend who opens the link sees the owner's chest, writes on a paper sheet in handwriting, picks a wax seal, and watches the letter fold, seal and fly into the chest. On 1 January the chest opens and the letters play as stories, one per screen.
 
@@ -30,7 +31,7 @@ server/   API, Telegram bot, payments, video rendering, notifications (Node 22, 
 | Gift box (sovg'a) | 14 900 per child | same |
 | Qorbobo's letter (xat) | 19 900 per child | same |
 | Gold chest skin | 9 900 | `web/js/chest.js`, `SKINS` |
-| Talking Qorbobo, Qorbobo's call | shown as "tez orada" | same |
+| Qorbobo's call | shown as "tez orada" | same |
 
 Free: the chest, letters, three card designs, the first Qorbobo video, five chest skins.
 
@@ -51,7 +52,9 @@ Every video is drawn by code from `web/js/anim.js`: no AI video service and noth
 
 - **Music**: a music-box "Jingle Bells" made in code (the 1857 tune is in the public domain).
 - **Voice**: set `VOICE_URL` to your brother's service. The server sends `{ "text", "lang", "voice": "qorbobo" }` and expects audio back (mp3 or wav). Qorbobo then says the child's name over the music. If the service fails, the video still goes out with music only.
-- **Talking Qorbobo with moving lips** is not built. It needs your filmed actor or an AI video service. The button already says "tez orada".
+- **Talking Qorbobo, lips moving with the words.** Every Qorbobo video opens with Qorbobo saying "Assalomu alaykum, Soliha! Men Qorbobo..." with the child's name, then the animation follows. The words become a voice (`VOICE_URL`, or ElevenLabs), the voice and the Qorbobo portrait go to a lip-sync model on fal.ai (`FAL_KEY`, default VEED Fabric 1.0 at 720p, about $0.15 a second, so roughly $0.90 per name). One clip per name serves all four video types and is kept on disk, so "Madina" is paid for once, ever. New clips for free videos are capped per day (`TALK_FREE_NEW_PER_DAY`); paid videos always get theirs. Without the keys, or if the service fails, the video goes out with the animated portrait as before.
+- **Name bank**: `sudo -u sandiq node scripts/talk-bank.js scripts/names-uz.txt uz` (in `/opt/sandiq/server`) makes the clips for 130 common names ahead of time and prints the cost first. Add names to the file and run it again; finished names are skipped.
+- **Keys**: `sudo bash /root/sandiq/server/deploy/keys.sh` asks for the fal.ai key and the voice settings without showing them, saves them and restarts.
 
 ## Run it on a laptop
 
@@ -71,7 +74,7 @@ cd server
 npm test
 ```
 
-48 tests: the bot conversation (onboarding, card questions, paid design with receipt and approval, Qorbobo upsell, invites, skins, deleting data), sealed letters, limits, payments and the webhook, notification timing, real MP4 rendering with and without voice, and path tricks against the file server. Telegram is replaced by a recorder. To run them against a real Postgres: `TEST_DATABASE_URL=postgres://user:pass@host:5432/postgres npm test`.
+55 tests: the bot conversation (onboarding, card questions, paid design with receipt and approval, the Qorbobo type list with samples and payment, sharing by inline mode and prepared messages, invites, skins, deleting data), the talking-clip service against a fake fal.ai, sealed letters, limits, payments and the webhook, notification timing, real MP4 rendering with and without voice, and path tricks against the file server. Telegram is replaced by a recorder. To run them against a real Postgres: `TEST_DATABASE_URL=postgres://user:pass@host:5432/postgres npm test`.
 
 ## Put it on a server (Hetzner or any Ubuntu)
 
@@ -83,23 +86,23 @@ npm test
    bash /root/sandiq/server/deploy/install.sh
    ```
    The installer asks for the domain, the bot token, your Telegram id and the card, then sets up Node 22, ffmpeg, PostgreSQL, the service and HTTPS (Caddy, or your existing Nginx with a certificate). It is safe to run again.
-3. **BotFather**: Bot Settings, Configure Mini App, switch on the Main Mini App and set its address to `https://your-domain`. Otherwise set `LINK_MODE=start` in `/opt/sandiq/server/.env`.
+3. **BotFather**: Bot Settings, Configure Mini App, switch on the Main Mini App and set its address to `https://your-domain`. Otherwise set `LINK_MODE=start` in `/opt/sandiq/server/.env`. Also send `/setinline`, pick the bot and type a placeholder like `Ulashish...`: this is what lets share buttons send videos and pictures.
 4. **Update later**: `cd /root/sandiq && git pull && bash server/deploy/install.sh`. Logs: `journalctl -u sandiq -f`.
 5. **Moving to a real domain later**: point the domain at the server, run `DOMAIN=app.sandiq.uz bash /root/sandiq/server/deploy/install.sh`, then change the Mini App address in BotFather. Links people already shared are `t.me/sandiq_app?...` links, so they keep working.
 
 Videos are CPU work: a server with 4 or more cores is a good start (`RENDER_CONCURRENCY` in `.env`).
 5. **Before any advertising, check on a phone** (nothing here has met the real Telegram yet):
-   - `/start` asks language, region, name, then shows the menu with your chest
+   - `/start` asks language and name, then shows the menu
    - Tabrik: all questions, a free design, the video arrives, the live link opens and the envelope opens on tap
-   - Qorbobo: the free video, the samples, one paid video paid by card and approved from the admin chat
+   - Qorbobo: each type's sample, the free video, one paid video paid by card and approved from the admin chat, "Oilaga yuborish" into another chat
    - A friend writes a letter from your link; "first letter" message arrives
    - Story sharing from the mini app
    - `/stats`, `/delete`
 
 ## Not built
 
-- Talking Qorbobo (moving lips), Qorbobo's phone call.
+- Qorbobo's phone call. The 2026 recap for accounts and channels.
 - Automatic Rahmat payments: waiting for their API docs.
-- Kazakhstan and Kyrgyzstan: no Kazakh or Kyrgyz text, regions are Uzbekistan only.
+- Kazakhstan and Kyrgyzstan: no Kazakh or Kyrgyz text yet.
 - Channel chests with a public counter.
 - A load test. The tests prove the rules, not the speed under a million users.

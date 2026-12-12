@@ -30,6 +30,11 @@ export function createStudio({ db, tg, renderer, log = console }) {
       await remember(key, sizes && sizes.length ? sizes[sizes.length - 1].file_id : null);
       return msg;
     },
+    /* the cache key of a video, so a share button can point at it before it is sent */
+    keyOf: (job) => 'v:' + renderer.keyOf(job),
+    fileId: (key) => cached(key),
+    /* renders without sending, so samples are ready before anyone asks */
+    prepare: (job) => renderer.get(job),
     busy: () => renderer.queued() > 400,
   };
 }

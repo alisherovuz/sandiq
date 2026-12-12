@@ -120,6 +120,12 @@ SUPPORT_HANDLE=${SUPPORT_HANDLE:-}
 PAY_LINK=
 PAY_WEBHOOK_SECRET=
 VOICE_URL=
+ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID=
+FAL_KEY=
+TALK_MODEL=veed/fabric-1.0
+TALK_PARAMS={"resolution":"720p"}
+TALK_FREE_NEW_PER_DAY=200
 IP_SALT=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
 TRUST_PROXY=1
 MEDIA_DIR=./data/media
@@ -133,6 +139,10 @@ EOF
   echo "Wrote $ENV_FILE"
 else
   echo "Kept the existing $ENV_FILE"
+  # settings added in newer versions: add them empty, never touch values that are already there
+  for kv in 'ELEVENLABS_API_KEY=' 'ELEVENLABS_VOICE_ID=' 'FAL_KEY=' 'TALK_MODEL=veed/fabric-1.0' 'TALK_PARAMS={"resolution":"720p"}' 'TALK_FREE_NEW_PER_DAY=200'; do
+    grep -q "^${kv%%=*}=" "$ENV_FILE" || echo "$kv" >> "$ENV_FILE"
+  done
 fi
 chown -R sandiq:sandiq "$APP_DIR"
 chmod 600 "$ENV_FILE"

@@ -98,7 +98,7 @@ test('bot texts: every language answers, Russian counts letters correctly', () =
   assert.match(say('ru', 'batch', { n: 3, total: 7 }), /3 письма/);
   assert.match(say('ru', 'batch', { n: 11, total: 20 }), /11 писем/);
   assert.match(say('en', 'opened', { total: 1 }), /1 letter is/);
-  assert.equal(say('xx', 'btn.chest'), "🎁 Sandig'imni ochish", 'unknown language falls back to Uzbek');
+  assert.equal(say('xx', 'btn.chest'), "🎁 Xatlar sandig'im", 'unknown language falls back to Uzbek');
   assert.equal(pickLang('ru-RU'), 'ru');
   assert.equal(pickLang('en'), 'uz');
   assert.equal(pickLang(undefined), 'uz');

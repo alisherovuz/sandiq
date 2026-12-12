@@ -458,7 +458,6 @@
     { id: 'guvohnoma', price: 9900 },
     { id: 'sovga', price: 14900 },
     { id: 'xat', price: 19900 },
-    { id: 'gapiradi', price: 39900, soon: true },
     { id: 'qongiroq', price: 49900, soon: true },
   ];
 
@@ -509,7 +508,7 @@
     ctx.restore();
   }
 
-  function qorbobo(data, env) {
+  function qorboboBase(data, env) {
     const kind = (QORBOBO.find((q) => q.id === data.kind) || QORBOBO[0]).id;
     const L = QT[data.lang] || QT.uz;
     const name = String(data.name || '').trim() || 'Madina';
@@ -661,6 +660,45 @@
         writeIn(ctx, L.happy(name), W / 2, 1180, `600 50px ${F.hand}`, '#F6CF6A', seg(t, 7.8, 9.2));
         drawSnow(ctx, env, snowFront, t, 'bokeh');
         watermark(ctx, st, true);
+      },
+    };
+  }
+
+  /* A talking Qorbobo in front: data.talk = seconds of the lip-synced clip. The server feeds its frames
+     through env.images.talk (a canvas it repaints every frame), then the usual animation follows. */
+  function qorbobo(data, env) {
+    const base = qorboboBase(data, env);
+    const talk = Number(data.talk) || 0;
+    if (!talk || !env.images || !env.images.talk) return base;
+    const kind = (QORBOBO.find((q) => q.id === data.kind) || QORBOBO[0]).id;
+    const L = QT[data.lang] || QT.uz;
+    const name = String(data.name || '').trim() || 'Madina';
+    const F = env.fonts || { hand: 'Caveat', serif: 'Prata', ui: 'Onest' };
+    const st = { F, env, id: 'qorbobo' };
+    const snowBack = snowField(21, 50, { min: 2, max: 5, vmin: 50, vmax: 110 });
+    const snowFront = snowField(22, 10, { min: 16, max: 30, vmin: 90, vmax: 170, alpha: 0.45 });
+    const skip = { ism: 6.2, xat: 2.4 }[kind] || 0;
+    return {
+      duration: talk + base.duration - skip,
+      draw(ctx, t) {
+        if (t < talk) {
+          portrait(ctx, env.images.talk, 0, lerp(1.0, 1.05, t / talk), 0);
+          const glowA = 0.14 + 0.05 * Math.sin(t * 7) + 0.03 * Math.sin(t * 13);
+          const g = ctx.createRadialGradient(120, 900, 0, 120, 900, 520); g.addColorStop(0, `rgba(255,170,80,${glowA})`); g.addColorStop(1, 'rgba(255,170,80,0)');
+          ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+          drawSnow(ctx, env, snowBack, t);
+          ctx.fillStyle = grad(ctx, 0, H * 0.62, 0, H, ['rgba(10,12,40,0)', 'rgba(10,12,40,0.82)']); ctx.fillRect(0, H * 0.62, W, H * 0.38);
+          writeIn(ctx, L.hello, W / 2, H - 250, `500 50px ${F.hand}`, '#FFFFFF', seg(t, 0.2, 1.0));
+          writeIn(ctx, name + '!', W / 2, H - 130, `700 ${name.length > 9 ? 100 : 124}px ${F.hand}`, '#F6CF6A', seg(t, 1.0, 2.1));
+          drawSnow(ctx, env, snowFront, t, 'bokeh');
+          watermark(ctx, st, true);
+          return;
+        }
+        base.draw(ctx, t - talk + skip);
+        if (kind !== 'ism') {
+          const flash = 1 - seg(t, talk, talk + 0.6);
+          if (flash > 0) { ctx.fillStyle = `rgba(255,246,225,${flash * 0.9})`; ctx.fillRect(0, 0, W, H); }
+        }
       },
     };
   }

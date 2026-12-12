@@ -137,6 +137,7 @@
       async hide(id) { const l = st.letters.find((x) => x.id === id); if (l) { l.hidden = true; save(); } return { count: shown().length }; },
       async deleteMe() { st = fresh(); save(); applyJump(); return { ok: true }; },
       async uploadCard() { return { url: null }; },
+      async share() { throw new Error('sample'); },
       revealSeen(set) { if (set) { st.seen = true; save(); } return st.seen; },
       demo: {
         jumped: () => st.jump,
@@ -198,6 +199,7 @@
       async hide(id) { return call('POST', '/api/letters/' + encodeURIComponent(id) + '/hide'); },
       async deleteMe() { const r = await call('DELETE', '/api/me'); token = null; try { localStorage.removeItem('sandiq.token'); localStorage.removeItem('sandiq.seen'); } catch (e) { /* no storage */ } return r; },
       async uploadCard(dataUrl, kind) { return call('POST', '/api/cards', { image: dataUrl, kind: kind || 'story' }); },
+      async share() { return call('POST', '/api/share', {}); },
       revealSeen(set) { if (set) { seen = true; try { localStorage.setItem('sandiq.seen', '1'); } catch (e) { /* no storage */ } } return seen; },
       demo: null,
     };

@@ -13,6 +13,7 @@ import { createRenderer } from './render.js';
 import { createStudio } from './studio.js';
 import { createShop } from './shop.js';
 import { createProducer } from './produce.js';
+import { createTalker } from './talk.js';
 
 const config = loadConfig();
 if (!config.botToken) {
@@ -29,11 +30,13 @@ const bot = new Bot(config.botToken);
 const tg = tgFacade(bot);
 const renderer = createRenderer({ dir: path.resolve(config.mediaDir, 'video'), concurrency: config.renderConcurrency || Math.max(1, os.cpus().length - 1), voiceUrl: config.voiceUrl });
 const studio = createStudio({ db, tg, renderer });
-const producer = createProducer({ db, tg, studio, config });
+const talker = createTalker({ config, dir: path.resolve(config.mediaDir) });
+if (!talker.enabled()) console.warn('Talking Qorbobo is off: set FAL_KEY and VOICE_URL (or ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID). Videos use the animated portrait until then.');
+const producer = createProducer({ db, tg, studio, config, talker });
 const shop = createShop({ db, tg, config, fulfil: producer.fulfil });
 buildBot({ bot, config, db, tg, studio, shop, producer });
 const notifier = createNotifier({ db, tg, config });
-const app = await buildApp({ db, config, notifier, shop });
+const app = await buildApp({ db, config, notifier, shop, tg, producer });
 
 /* Telegram calls this address; the path and the secret header both have to match. */
 const hookSecret = config.webhookSecret || crypto.createHash('sha256').update('hook:' + config.botToken).digest('hex').slice(0, 40);
@@ -62,7 +65,10 @@ const timers = config.workers ? [
   setInterval(guard('moderation', () => notifier.runModeration()), 5000),
   setInterval(guard('sweep', () => app.media.sweep(Date.now())), 10 * 60_000),
   setInterval(guard('video-sweep', () => app.media.sweepDir(path.resolve(config.mediaDir, 'video'), Date.now(), 3 * 86400e3)), 60 * 60_000),
+  setInterval(guard('share-sweep', () => app.media.sweepDir(path.resolve(config.mediaDir, 'share'), Date.now(), 2 * 86400e3)), 6 * 60 * 60_000),
 ] : [];
+/* samples are rendered once in the background, so the first tap on a video type does not wait */
+if (config.workers && config.botMode !== 'off') setTimeout(() => producer.prewarm().catch((e) => console.error('prewarm failed:', e.message)), 5000);
 
 /* ---------- Telegram setup: runs beside the server, so a slow Telegram never holds up the site ---------- */
 async function setupTelegram() {
@@ -75,7 +81,9 @@ async function setupTelegram() {
     { command: 'delete', description: "Ma'lumotlarimni o'chirish" },
   ]);
   if (config.webUrl) await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Sandiq', web_app: { url: config.webUrl + '/' } } });
-  const updates = ['message', 'callback_query', 'my_chat_member'];
+  config.inlineMode = !!bot.botInfo.supports_inline_queries;
+  if (!config.inlineMode) console.warn('Inline mode is off. In @BotFather send /setinline, pick the bot and type a placeholder, so share buttons send the real picture or video.');
+  const updates = ['message', 'callback_query', 'inline_query', 'my_chat_member'];
   if (config.botMode === 'webhook' && config.webUrl) {
     await bot.api.setWebhook(config.webUrl + '/tg/' + hookSecret, { secret_token: hookSecret, allowed_updates: updates });
     console.log('Webhook set for @' + bot.botInfo.username);

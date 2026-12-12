@@ -6,9 +6,10 @@ import { buildBot, tgFacade } from '../src/bot.js';
 import { createStudio } from '../src/studio.js';
 import { createShop } from '../src/shop.js';
 import { createProducer } from '../src/produce.js';
+import { buildApp } from '../src/app.js';
 
 /* The real bot, studio, shop and producer. Telegram's network is a recorder; videos are not really rendered. */
-async function world(s) {
+async function world(s, { talker = null } = {}) {
   const bot = new Bot(s.config.botToken);
   bot.botInfo = { id: 1, is_bot: true, first_name: 'Sandiq', username: 'sandiq_app', can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false };
   const calls = [];
@@ -16,6 +17,7 @@ async function world(s) {
   bot.api.config.use(async (prev, method, payload) => {
     calls.push({ method, payload });
     mid += 1;
+    if (method === 'savePreparedInlineMessage') return { ok: true, result: { id: 'prep-' + mid, expiration_date: 99 } };
     return { ok: true, result: method.startsWith('send') ? { message_id: mid, chat: { id: payload.chat_id }, date: 1, photo: [{ file_id: 'ph' + mid }], video: { file_id: 'vid' + mid } } : true };
   });
   const jobs = [];
@@ -23,7 +25,7 @@ async function world(s) {
   const renderer = { keyOf: (job) => crypto.createHash('sha256').update(JSON.stringify(job)).digest('hex').slice(0, 32), get: async (job) => { jobs.push(job); return { file: '/tmp/fake.mp4' }; }, queued: () => 0 };
   const tg = tgFacade(bot);
   const studio = createStudio({ db: s.db, tg, renderer, log: { error() {} } });
-  const producer = createProducer({ db: s.db, tg, studio, config: s.config });
+  const producer = createProducer({ db: s.db, tg, studio, config: s.config, talker, log: { error() {} } });
   const shop = createShop({ db: s.db, tg, config: s.config, fulfil: producer.fulfil, log: { error() {} } });
   buildBot({ bot, config: s.config, db: s.db, tg, studio, shop, producer });
   let n = 0;
@@ -36,39 +38,42 @@ async function world(s) {
   const last = (method) => sent(method).at(-1);
   const keyboard = (c) => (c.payload.reply_markup && c.payload.reply_markup.inline_keyboard) || [];
   const buttons = (c) => keyboard(c).flat();
-  return { bot, calls, jobs, say, tap, photo, sent, last, keyboard, buttons, user: async (id) => (await s.db.query('SELECT * FROM users WHERE tg_id = $1', [id])).rows[0] };
+  const inline = (id, query) => bot.handleUpdate({ update_id: ++n, inline_query: { id: 'iq' + n, from: from(id), query, offset: '' } });
+  return { bot, calls, jobs, say, tap, photo, inline, tg, producer, shop, sent, last, keyboard, buttons, user: async (id) => (await s.db.query('SELECT * FROM users WHERE tg_id = $1', [id])).rows[0] };
 }
 
 async function onboard(w, id, lang = 'uz', name) {
   await w.say(id, '/start', lang, name);
   await w.tap(id, 'o:l:' + lang);
-  await w.tap(id, 'o:r:samarqand');
   await w.tap(id, 'o:n');
 }
 
-test('first visit: language, region and name are asked in the chat, then the menu shows your own chest', async () => {
+test('first visit: only language and name are asked, then the menu presents everything the bot does', async () => {
   const s = await setup();
   try {
     const w = await world(s);
     await w.say(500, '/start', 'ru', 'Nurbek');
     assert.match(w.last('sendMessage').payload.text, /Choose a language/);
     await w.tap(500, 'o:l:uz');
-    assert.equal(w.last('sendMessage').payload.text, 'Qaysi viloyatdansiz?');
-    assert.equal(w.buttons(w.last('sendMessage')).length, 14);
-    await w.tap(500, 'o:r:samarqand');
-    assert.match(w.last('sendMessage').payload.text, /^Ismingiz Nurbek\./);
+    assert.match(w.last('sendMessage').payload.text, /^Ismingiz Nurbek\./, 'no region question');
     await w.tap(500, 'o:n');
     const u = await w.user(500);
     assert.match(u.slug, /^[a-z2-9]{6}$/);
-    assert.deepEqual([u.name, u.region, u.lang], ['Nurbek', 'samarqand', 'uz']);
+    assert.deepEqual([u.name, u.region, u.lang], ['Nurbek', null, 'uz']);
 
     const menu = w.last('sendPhoto');
-    assert.match(menu.payload.caption, /^Salom, Nurbek!/);
+    assert.match(menu.payload.caption, /^Salom, Nurbek! 🎄\n\nSandiq: Yangi yil uchun hammasi bir joyda\./);
+    assert.match(menu.payload.caption, /Qorbobo farzandingizga ismini aytib video yuboradi/);
+    assert.match(menu.payload.caption, /jonli, animatsiyali tabrik/);
+    assert.match(menu.payload.caption, /Tez orada: Telegram akkauntingiz va kanalingiz uchun 2026 yakuni/);
     const b = w.buttons(menu);
-    assert.deepEqual(b.map((x) => x.text), ["🎁 Sandig'imni ochish", '💌 Tabrik yasash', '🎅 Qorbobodan video', "🔗 Do'stlarga yuborish", "🌐 Til: O'zbekcha"]);
-    assert.deepEqual(b.slice(0, 3).map((x) => x.style), ['primary', 'success', 'danger']);
-    assert.equal(b[0].web_app.url, 'https://sandiq.test/');
-    assert.ok(b[3].url.includes(encodeURIComponent('https://t.me/sandiq_app?startapp=c_' + u.slug)));
+    assert.deepEqual(b.map((x) => x.text), ['🎅 Qorbobodan video', '💌 Jonli tabrik yasash', "🎁 Xatlar sandig'im", '📊 2026 yakunim', "🌐 Til: O'zbekcha"]);
+    assert.deepEqual(b.slice(0, 3).map((x) => x.style), ['danger', 'success', 'primary']);
+    assert.equal(b[2].web_app.url, 'https://sandiq.test/');
+    assert.equal(b.some((x) => x.url), false, 'no share link in the menu');
+    await w.tap(500, 'm:recap');
+    assert.equal(w.last('answerCallbackQuery').payload.show_alert, true);
+    assert.match(w.last('answerCallbackQuery').payload.text, /^Tez orada/);
 
     /* the second menu reuses the uploaded banner instead of drawing and uploading it again */
     await w.say(500, '/start');
@@ -83,7 +88,6 @@ test('a typed name is used when the Telegram name is not wanted; rude names are 
     const w = await world(s);
     await w.say(501, '/start', 'uz', 'X');
     await w.tap(501, 'o:l:uz');
-    await w.tap(501, 'o:r:buxoro');
     assert.match(w.last('sendMessage').payload.text, /^Ismingizni yozing/);
     await w.say(501, 'сука');
     assert.match(w.last('sendMessage').payload.text, /odobli/);
@@ -183,33 +187,148 @@ test('a paid design: card payment, receipt to the admin chat, approval, then the
   } finally { await s.close(); }
 });
 
-test('Qorbobo: the first video is free with the child\'s name, then paid ones are offered; a rejected payment is explained', async () => {
+test('Qorbobo: one button per video type, each shows its sample, then "make it for my child" asks the name and the price', async () => {
   const s = await setup();
   try {
     const w = await world(s);
     await onboard(w, 620, 'uz', 'Nurbek');
     await w.tap(620, 'm:qb');
+    const list = w.last('sendMessage');
+    assert.match(list.payload.text, /^🎅 Qorbobo qaysi videoni yuborsin\?/);
+    assert.deepEqual(w.buttons(list).map((x) => x.callback_data), ['qb:t:ism', 'qb:t:guvohnoma', 'qb:t:sovga', 'qb:t:xat', 'qb:soon:qongiroq', 'm:menu']);
+    assert.deepEqual(w.buttons(list).map((x) => x.text).slice(0, 2), ['🎅 Ismingni bilaman · bepul', '📜 Yaxshi bola guvohnomasi']);
+    assert.equal(w.jobs.length, 0, 'no prices and no videos under the list');
+
+    /* a paid type: its sample, with a button to make the same one */
+    await w.tap(620, 'qb:t:guvohnoma');
+    assert.deepEqual(w.jobs[0], { type: 'qorbobo', data: { kind: 'guvohnoma', name: 'Madina', lang: 'uz' } });
+    const sample = w.last('sendVideo');
+    assert.match(sample.payload.caption, /^Namuna: "Yaxshi bola guvohnomasi"\n\nQorbobo tabriklaydi/);
+    assert.match(sample.payload.caption, /Narxi: 9 900 so'm\./);
+    assert.deepEqual(w.buttons(sample).map((x) => [x.text, x.callback_data]), [["✨ Farzandim uchun yaratish · 9 900 so'm", 'qb:c:guvohnoma'], ['🎬 Boshqa videolar', 'm:qb'], ['🏠 Bosh menyu', 'm:menu']]);
+
+    /* the free one: sample, then the name, then the video at once */
+    await w.tap(620, 'qb:t:ism');
+    assert.equal(w.buttons(w.last('sendVideo'))[0].text, '✨ Bepul yaratish');
+    await w.tap(620, 'qb:c:ism');
     assert.match(w.last('sendMessage').payload.text, /^Farzandingizning ismi nima\?/);
     await w.say(620, 'Soliha');
-    assert.deepEqual(w.jobs[0], { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz' } });
+    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz' } });
     const v = w.last('sendVideo');
-    assert.match(v.payload.caption, /^Soliha uchun Qorbobo videosi tayyor! Bu bepul\./);
-    assert.deepEqual(w.buttons(v).map((x) => x.callback_data), ['qb:buy:guvohnoma', 'qb:buy:sovga', 'qb:buy:xat', 'qb:samples', 'qb:soon:gapiradi', 'qb:soon:qongiroq', 'm:qb', 'm:menu']);
-    assert.equal(w.buttons(v)[0].text, "📜 Yaxshi bola guvohnomasi · 9 900 so'm");
+    assert.match(v.payload.caption, /^Soliha uchun Qorbobo videosi tayyor!/);
+    assert.deepEqual(w.buttons(v).map((x) => x.callback_data), ['m:qb', 'm:menu']);
 
-    await w.tap(620, 'qb:samples');
-    assert.deepEqual(w.jobs.slice(1).map((j) => [j.data.kind, j.data.name]), [['guvohnoma', 'Madina'], ['sovga', 'Madina'], ['xat', 'Madina']]);
-
-    await w.tap(620, 'qb:soon:gapiradi');
+    await w.tap(620, 'qb:soon:qongiroq');
     assert.equal(w.last('answerCallbackQuery').payload.show_alert, true);
 
-    await w.tap(620, 'qb:buy:sovga');
+    /* a paid one for the same child: the name is one tap, then the card payment */
+    const made = w.jobs.length;
+    await w.tap(620, 'qb:c:sovga');
+    assert.deepEqual(w.buttons(w.last('sendMessage')).map((x) => [x.text, x.callback_data]), [['🧒 Soliha uchun', 'qb:n']]);
+    await w.tap(620, 'qb:n');
     assert.match(w.last('sendMessage').payload.text, /^Sovg'a qutisi \(Soliha uchun\)\nNarxi: 14 900 so'm/);
     await w.photo(620);
     const order = (await s.db.query("SELECT * FROM orders WHERE item = 'video:sovga'")).rows[0];
     await w.tap(900, 'adm:no:' + order.id);
     assert.match(w.last('sendMessage').payload.text, /^To'lov tasdiqlanmadi: Sovg'a qutisi\./);
-    assert.equal(w.jobs.length, 4, 'nothing made for a rejected payment');
+    assert.equal(w.jobs.length, made, 'nothing made for a rejected payment');
+
+    /* a typed name for a paid type, approved: the video is made and sent by itself */
+    await w.tap(620, 'qb:buy:xat');
+    await w.say(620, 'Ali');
+    assert.match(w.last('sendMessage').payload.text, /^Qorbobo xati \(Ali uchun\)/);
+    await w.photo(620);
+    const o2 = (await s.db.query("SELECT * FROM orders WHERE item = 'video:xat'")).rows[0];
+    await w.tap(900, 'adm:ok:' + o2.id);
+    assert.deepEqual(w.jobs.at(-1).data, { kind: 'xat', name: 'Ali', lang: 'uz' });
+    assert.match(w.last('sendVideo').payload.caption, /^Ali uchun "Qorbobo xati" tayyor!/);
+  } finally { await s.close(); }
+});
+
+test('Qorbobo from a shared video: /start qb opens the video list for a new person without asking anything else', async () => {
+  const s = await setup();
+  try {
+    const w = await world(s);
+    await w.say(640, '/start qb', 'ru', 'Olga');
+    assert.match(w.last('sendMessage').payload.text, /^🎅 Какое видео пришлёт Корбобо\?/);
+    await w.tap(640, 'qb:c:ism');
+    await w.say(640, 'Миша');
+    assert.deepEqual(w.jobs.at(-1).data, { kind: 'ism', name: 'Миша', lang: 'ru' });
+    assert.equal((await w.user(640)).slug, null, 'no chest was needed');
+  } finally { await s.close(); }
+});
+
+test('talking Qorbobo: with a lip-synced clip the job carries it, and the wait note says so', async () => {
+  const s = await setup();
+  try {
+    const asked = [];
+    const talker = { enabled: () => true, has: async () => false, clip: async (speech, o) => { asked.push([speech, o]); return { file: '/tmp/talk-x.mp4', seconds: 5.6 }; } };
+    const w = await world(s, { talker });
+    await onboard(w, 650, 'uz', 'Nurbek');
+    await w.tap(650, 'qb:c:ism');
+    await w.say(650, 'Soliha');
+    assert.deepEqual(asked.at(-1), [{ lang: 'uz', text: "Assalomu alaykum, Soliha! Men Qorbobo. Bu yil sen juda yaxshi bola bo'lding. Yangi yiling muborak bo'lsin!" }, { free: true }]);
+    assert.deepEqual(w.jobs.at(-1), { type: 'qorbobo', data: { kind: 'ism', name: 'Soliha', lang: 'uz', talk: 5.6 }, talkFile: '/tmp/talk-x.mp4' });
+    assert.ok(w.sent('sendMessage').some((c) => /ismini aytib gapiryapti/.test(c.payload.text)));
+  } finally { await s.close(); }
+});
+
+test('sharing: with inline mode the buttons send the real video or picture into the chosen chat', async () => {
+  const s = await setup();
+  try {
+    const w = await world(s);
+    s.config.inlineMode = true;
+    await onboard(w, 660, 'uz', 'Nurbek');
+    const me = await w.user(660);
+
+    /* a Qorbobo video: "send to family" carries the video itself */
+    await w.tap(660, 'qb:c:ism');
+    await w.say(660, 'Soliha');
+    const share = w.buttons(w.last('sendVideo'))[0];
+    assert.equal(share.text, '📤 Oilaga yuborish');
+    assert.match(share.switch_inline_query_chosen_chat.query, /^v_[a-f0-9]{32}$/);
+    await w.inline(661, share.switch_inline_query_chosen_chat.query);
+    let r = w.last('answerInlineQuery').payload.results;
+    assert.equal(r.length, 1);
+    assert.equal(r[0].type, 'video');
+    assert.match(r[0].video_file_id, /^vid\d+$/);
+    assert.equal(r[0].reply_markup.inline_keyboard[0][0].url, 'https://t.me/sandiq_app?start=qb');
+
+    /* a tabrik: the card video with a button that opens it live */
+    await w.tap(660, 'm:tb'); await w.tap(660, 'tb:r:ona'); await w.tap(660, 'tb:n:-'); await w.tap(660, 'tb:t:warm'); await w.tap(660, 'tb:x:ok'); await w.tap(660, 'tb:d:tong');
+    const t = (await s.db.query('SELECT id FROM tabriks')).rows[0];
+    const tb = w.buttons(w.last('sendVideo')).find((x) => x.switch_inline_query_chosen_chat);
+    assert.equal(tb.switch_inline_query_chosen_chat.query, 't_' + t.id);
+    await w.inline(660, 't_' + t.id);
+    r = w.last('answerInlineQuery').payload.results;
+    assert.equal(r[0].type, 'video');
+    assert.equal(r[0].reply_markup.inline_keyboard[0][0].url, 'https://t.me/sandiq_app?startapp=t_' + t.id);
+
+    /* my chest: a picture with my name and a button to drop a letter */
+    await w.inline(660, '');
+    r = w.last('answerInlineQuery').payload.results;
+    assert.equal(r[0].type, 'photo');
+    assert.match(r[0].photo_url, new RegExp('^https://sandiq.test/share/c/' + me.slug + '\\.jpg\\?v='));
+    assert.match(r[0].caption, /^Nurbek sandig'iga xat tashla/);
+    assert.equal(r[0].reply_markup.inline_keyboard[0][0].url, 'https://t.me/sandiq_app?startapp=c_' + me.slug);
+
+    /* the mini app asks the server for a prepared message, and the picture is served */
+    const app = await buildApp({ db: s.db, config: s.config, notifier: s.notifier, shop: w.shop, tg: w.tg, producer: w.producer });
+    try {
+      const res = await app.inject({ method: 'POST', url: '/api/share', headers: { authorization: s.tma(660) }, payload: {} });
+      assert.equal(res.statusCode, 200);
+      assert.match(res.json().id, /^prep-\d+$/);
+      const saved = w.last('savePreparedInlineMessage').payload;
+      assert.equal(saved.user_id, 660);
+      assert.equal(saved.result.type, 'photo');
+      assert.equal(saved.allow_group_chats, true);
+      const pic = await app.inject({ method: 'GET', url: '/share/c/' + me.slug + '.jpg' });
+      assert.equal(pic.statusCode, 200);
+      assert.equal(pic.headers['content-type'], 'image/jpeg');
+      assert.ok(pic.rawPayload.length > 30000);
+      assert.equal((await app.inject({ method: 'GET', url: '/share/c/nobody1.jpg' })).statusCode, 404);
+      assert.equal((await app.inject({ method: 'POST', url: '/api/share', headers: { authorization: s.tma(661) }, payload: {} })).statusCode, 401);
+    } finally { await app.close(); }
   } finally { await s.close(); }
 });
 
@@ -224,7 +343,7 @@ test('invite links, buying the gold chest from the mini app, deleting data, bloc
     const invite = w.last('sendMessage');
     assert.match(invite.payload.text, /^Nurbek sizni sandig'iga xat tashlashga chaqirdi/);
     assert.equal(w.buttons(invite)[0].web_app.url, 'https://sandiq.test/?c=' + owner.slug);
-    await w.tap(631, 'o:l:uz'); await w.tap(631, 'o:r:buxoro'); await w.tap(631, 'o:n');
+    await w.tap(631, 'o:l:uz'); await w.tap(631, 'o:n');
     assert.equal((await w.user(631)).ref_user_id, owner.id);
 
     await w.say(630, '/start buy_skin_zar');

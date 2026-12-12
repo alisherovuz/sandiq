@@ -10,6 +10,7 @@ import { cleanText, cleanName, moderate } from './moderation.js';
 import { loadUser, pubMe, hideLetter, skinAllowed, openChest, deleteUser } from './core.js';
 import { decodeJpeg, createMedia } from './media.js';
 import { pickLang } from './texts.js';
+import { shareCardJpeg } from './images.js';
 
 class ApiError extends Error {
   constructor(status, code, extra) {
@@ -33,7 +34,7 @@ const CSP = [
   "form-action 'none'",
 ].join('; ');
 
-export async function buildApp({ db, config, notifier, shop }) {
+export async function buildApp({ db, config, notifier, shop, tg = null, producer = null }) {
   const app = Fastify({ logger: config.logRequests, trustProxy: config.trustProxy, bodyLimit: 32 * 1024 });
   const media = createMedia({ dir: path.resolve(config.mediaDir), baseUrl: config.webUrl });
   app.decorate('media', media);
@@ -147,7 +148,7 @@ export async function buildApp({ db, config, notifier, shop }) {
     let token;
     if (!u) {
       if (req.auth) throw bad(401, 'bad_token');
-      if (!name || !b.region) throw bad(422, 'no_name');
+      if (!name) throw bad(422, 'no_name');
       token = newToken();
       const ins = await db.query('INSERT INTO users (web_token_hash, lang) VALUES ($1, $2) RETURNING id', [sha256(token), b.lang || 'uz']);
       u = await loadUser(db, 'id', ins.rows[0].id);
@@ -155,8 +156,8 @@ export async function buildApp({ db, config, notifier, shop }) {
     if (b.skin !== undefined && !skinAllowed(u, b.skin)) throw bad(402, 'locked_skin');
 
     if (!u.slug) {
-      if (!name || !b.region) throw bad(422, 'no_name');
-      await openChest(db, u.id, { name, region: b.region, lang: b.lang, randomId, now: config.now() });
+      if (!name) throw bad(422, 'no_name');
+      await openChest(db, u.id, { name, region: b.region || null, lang: b.lang, randomId, now: config.now() });
       const ref = String(b.ref || '').toLowerCase();
       if (/^[a-z0-9]{4,24}$/.test(ref)) {
         const inviter = (await db.query('SELECT id FROM users WHERE slug = $1', [ref])).rows[0];
@@ -286,6 +287,33 @@ export async function buildApp({ db, config, notifier, shop }) {
     if (!buf) throw bad(422, 'bad_image');
     if (!bump('card:' + u.id, 40)) throw bad(429, 'limit');
     return { url: await media.saveStory(buf) };
+  });
+
+  /* ---------- sharing my chest: Telegram sends a picture with a button, not a bare link ---------- */
+  app.post('/api/share', async (req) => {
+    const u = need(await who(req));
+    if (!u.slug) throw bad(409, 'no_chest');
+    if (!u.tg_id || !tg || !producer || !config.webUrl) throw bad(409, 'no_share');
+    if (!bump('share:' + u.id, 60)) throw bad(429, 'limit');
+    const r = await tg.savePrepared(u.tg_id, producer.chestResult(u), { allow_user_chats: true, allow_group_chats: true, allow_channel_chats: true });
+    return { id: r.id };
+  });
+
+  /* The share picture. Its address carries the count, skin and language, so a changed chest gets a new picture. */
+  const shareDir = path.join(media.dir, 'share');
+  app.get('/share/c/:file', async (req, reply) => {
+    const m = /^([a-z0-9]{4,24})\.jpg$/.exec(req.params.file);
+    if (!m) return reply.code(404).send({ code: 'not_found' });
+    const o = (await db.query('SELECT slug, name, skin, lang, letters_count FROM users WHERE slug = $1', [m[1]])).rows[0];
+    if (!o) return reply.code(404).send({ code: 'not_found' });
+    const file = path.join(shareDir, [o.slug, o.skin, Math.min(o.letters_count, 999), o.lang].join('-') + '.jpg');
+    let buf;
+    try { buf = await fs.readFile(file); } catch {
+      buf = await shareCardJpeg({ name: o.name, skin: o.skin, count: o.letters_count, lang: o.lang });
+      await fs.mkdir(shareDir, { recursive: true });
+      await fs.writeFile(file, buf);
+    }
+    return reply.header('content-type', 'image/jpeg').header('cache-control', 'public, max-age=300').send(buf);
   });
 
   /* ---------- payment service webhook (Rahmat or another provider) ---------- */

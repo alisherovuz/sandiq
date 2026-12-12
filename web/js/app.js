@@ -116,13 +116,11 @@
 
   /* ---------- first screen for someone without a chest ---------- */
   function renderOnboarding() {
-    const regions = S.REGIONS.map((r) => `<option value="${r.id}"${r.id === A.onb.region ? ' selected' : ''}>${esc(S.regionName(r.id))}</option>`).join('');
     view.innerHTML = `<section class="home">
       <div class="stage">${chestHTML('qizil', 0, false)}</div>
       <div class="info"><h1 class="title">${t('onb.title')}</h1><p class="sub">${t('onb.sub')}</p></div>
       <div class="form">
         <input class="in" id="onb-name" maxlength="24" autocomplete="given-name" placeholder="${esc(t('onb.name'))}" aria-label="${esc(t('onb.name'))}" value="${esc(A.onb.name)}">
-        <select class="in" id="onb-region" aria-label="${esc(t('onb.region'))}"><option value="">${esc(t('onb.region'))}</option>${regions}</select>
         <p class="err" id="onb-err" hidden></p>
         <button type="button" class="btn" data-act="onb-go">${t('onb.go')}</button>
       </div></section>`;
@@ -174,8 +172,11 @@
     const tgUrl = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);
     if (S.tg) {
       let h = '';
-      if (S.tg.shareToStory && S.config.apiBase) h += `<button type="button" class="btn" data-act="story">${t('share.story')}</button>`;
-      return h + `<button type="button" class="btn ${h ? 'btn-soft' : ''}" data-act="tg-send" data-url="${esc(tgUrl)}">${t('share.send')}</button>`;
+      /* newer Telegram apps send a picture of the chest with a button; older ones get the plain link */
+      const rich = S.tg.shareMessage && S.config.apiBase && !S.config.demo;
+      h += `<button type="button" class="btn" data-act="${rich ? 'tg-card' : 'tg-send'}" data-url="${esc(tgUrl)}">${t('share.send')}</button>`;
+      if (S.tg.shareToStory && S.config.apiBase) h += `<button type="button" class="btn btn-soft" data-act="story">${t('share.story')}</button>`;
+      return h;
     }
     if (S.config.demo) return '';
     const wa = 'https://wa.me/?text=' + encodeURIComponent(text + ' ' + link);
@@ -402,11 +403,10 @@
       render();
     },
     async 'onb-go'(el) {
-      const name = A.onb.name.trim(), region = A.onb.region;
+      const name = A.onb.name.trim();
       if (name.length < 2) { showErr('onb-err', t('friend.needName')); return; }
-      if (!region) { showErr('onb-err', t('onb.region')); return; }
       el.disabled = true;
-      try { A.me = await api.createMe({ name, region, lang: S.lang, ref: A.chest && !A.chest.mine ? A.chest.slug : undefined }); }
+      try { A.me = await api.createMe({ name, lang: S.lang, ref: A.chest && !A.chest.mine ? A.chest.slug : undefined }); }
       catch (e) { el.disabled = false; showErr('onb-err', errText(e)); return; }
       go('home');
       haptic('ok');
@@ -415,6 +415,16 @@
     share() { haptic('light'); openShare(); },
     copy(el) { copyText(el.dataset.text); },
     'tg-send'(el) { try { S.tg.openTelegramLink(el.dataset.url); } catch (e) { copyText(S.linkFor(A.me.slug)); } },
+    async 'tg-card'(el) {
+      el.disabled = true;
+      try {
+        const r = await api.share();
+        S.tg.shareMessage(r.id, (sent) => { if (sent) { haptic('ok'); toast(t('toast.sent')); } });
+      } catch (e) {
+        try { S.tg.openTelegramLink(el.dataset.url); } catch (e2) { copyText(S.linkFor(A.me.slug)); }
+      }
+      el.disabled = false;
+    },
     async story(el) {
       el.disabled = true;
       try {
@@ -532,7 +542,6 @@
     if (el.id === 'fr-body') { A.friend.body = el.value; $('#fr-cnt').textContent = el.value.length + '/600'; }
     if (el.id === 'fr-name') A.friend.name = el.value;
   });
-  view.addEventListener('change', (e) => { if (e.target.id === 'onb-region') A.onb.region = e.target.value; });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (!layer.hidden) ACT['layer-close'](); else if (!sheet.hidden) closeSheet(); }
     if (stories && !layer.hidden && e.key === 'ArrowRight') ACT['st-next']();

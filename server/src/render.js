@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage, ImageData } from '@napi-rs/canvas';
 import { musicWav } from './music.js';
 
 const require = createRequire(import.meta.url);
@@ -28,10 +28,45 @@ async function setup() {
   return ready;
 }
 
-export async function makeAnimation(job) {
+export async function makeAnimation(job, extraImages) {
   const env = await setup();
-  const e = Object.assign({}, env); /* each animation gets its own sprite cache slot */
+  const e = Object.assign({}, env, { images: Object.assign({}, env.images, extraImages || {}) }); /* each animation gets its own sprite cache slot */
   return job.type === 'qorbobo' ? Anim.qorbobo(job.data, e) : Anim.letter(job.data, e);
+}
+
+/* Decodes a talking clip frame by frame into a canvas the animation draws from. */
+async function talkSource(file, fps) {
+  const probe = await new Promise((res, rej) => {
+    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file]);
+    let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', (c) => (c === 0 ? res(out.trim()) : rej(new Error('ffprobe failed'))));
+  });
+  const [iw, ih] = probe.split(',').map(Number);
+  const w = 720, h = Math.max(2, Math.round((720 * ih) / iw / 2) * 2);
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  const size = w * h * 4;
+  const ff = spawn('ffmpeg', ['-v', 'error', '-i', file, '-vf', `fps=${fps},scale=${w}:${h}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let chunks = [], have = 0, ended = false, waiting = null;
+  ff.stdout.on('data', (d) => { chunks.push(d); have += d.length; if (have > size * 4) ff.stdout.pause(); if (waiting) { const w2 = waiting; waiting = null; w2(); } });
+  ff.stdout.on('end', () => { ended = true; if (waiting) { const w2 = waiting; waiting = null; w2(); } });
+  async function next() {
+    while (have < size && !ended) { ff.stdout.resume(); await new Promise((r) => { waiting = r; }); }
+    if (have < size) return null;
+    const all = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+    const frame = all.subarray(0, size);
+    const rest = all.subarray(size);
+    chunks = rest.length ? [rest] : []; have = rest.length;
+    if (have < size * 2) ff.stdout.resume();
+    return frame;
+  }
+  return {
+    canvas,
+    async advance() {
+      const f = await next();
+      if (f) ctx.putImageData(new ImageData(new Uint8ClampedArray(f.buffer, f.byteOffset, f.length), w, h), 0, 0);
+    },
+    close() { try { ff.kill('SIGKILL'); } catch { /* done */ } },
+  };
 }
 
 /* One still frame as JPEG (for previews and tests). */
@@ -78,7 +113,10 @@ export async function fetchVoice(url, speech, { fetchImpl = fetch, timeoutMs = 2
 /* Render the whole animation to an MP4 file. Returns { file, seconds, frames, ms, voiced }. */
 export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = '', fetchImpl } = {}) {
   const started = Date.now();
-  const a = await makeAnimation(job);
+  const talk = job.talkFile ? await talkSource(job.talkFile, fps) : null;
+  const talkLen = talk ? Number(job.data.talk) || 0 : 0;
+  if (talk) await talk.advance();
+  const a = await makeAnimation(job, talk ? { talk: talk.canvas } : null);
   const seconds = Math.ceil(a.duration * 10) / 10;
   const frames = Math.ceil(seconds * fps);
   const w = Math.round(Anim.W * scale), h = Math.round(Anim.H * scale);
@@ -89,13 +127,17 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
   await fs.writeFile(wav, musicWav(seconds));
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const speech = speechFor(job);
-  const voice = await fetchVoice(voiceUrl, speech, { fetchImpl });
+  const voice = talk ? null : await fetchVoice(voiceUrl, speech, { fetchImpl });
   const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-i', wav];
   if (voice) {
     const vf = path.join(tmp, 'voice.bin');
     await fs.writeFile(vf, voice);
     const ms = Math.round(speech.delay * 1000);
     args.push('-i', vf, '-filter_complex', `[1:a]volume=0.35[m];[2:a]aresample=44100,adelay=${ms}|${ms},volume=1.5[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`, '-map', '0:v', '-map', '[a]');
+  }
+  if (talk) {
+    /* the voice comes from the talking clip itself, so lips and sound stay together */
+    args.push('-i', job.talkFile, '-filter_complex', '[1:a]volume=0.3[m];[2:a]aresample=44100,volume=1.3[v];[m][v]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]', '-map', '0:v', '-map', '[a]');
   }
   args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', outFile);
   const ff = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -104,14 +146,16 @@ export async function renderMp4(job, outFile, { fps = 30, scale = 1, voiceUrl = 
   const done = new Promise((res, rej) => ff.on('close', (code) => (code === 0 ? res() : rej(new Error('ffmpeg: ' + err.slice(-400))))));
   for (let i = 0; i < frames; i++) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    if (talk && i > 0 && i / fps < talkLen) await talk.advance();
     a.draw(ctx, i / fps);
     const buf = await c.encode('jpeg', 90);
     if (!ff.stdin.write(buf)) await new Promise((r) => ff.stdin.once('drain', r));
   }
   ff.stdin.end();
   await done;
+  if (talk) talk.close();
   await fs.rm(tmp, { recursive: true, force: true });
-  return { file: outFile, seconds, frames, ms: Date.now() - started, voiced: !!voice };
+  return { file: outFile, seconds, frames, ms: Date.now() - started, voiced: !!voice || !!talk, talked: !!talk };
 }
 
 /* A small queue so renders never use more than a few cores at once, and the same video is never made twice. */
@@ -127,7 +171,7 @@ export function createRenderer({ dir, concurrency = Math.max(1, os.cpus().length
     }
   };
   /* with a voice service the same job sounds different, so the key changes too */
-  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiceUrl && speechFor(job) ? '|voice' : '')).digest('hex').slice(0, 32);
+  const keyOf = (job) => crypto.createHash('sha256').update(JSON.stringify(job) + (voiceUrl && speechFor(job) && !job.talkFile ? '|voice' : '')).digest('hex').slice(0, 32);
   return {
     keyOf,
     queued: () => waiting.length + running,

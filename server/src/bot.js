@@ -1,8 +1,8 @@
-/* The Telegram bot is the front door: a banner with your own chest and five buttons, like a menu.
+/* The Telegram bot is the front door: a banner with your own chest and a few big buttons, like a menu.
    Questions (for whom, which name, which tone, which design) are asked here, in the chat. */
 import { Bot, InputFile } from 'grammy';
-import { REGIONS, RELATIONS, TONES, DESIGNS, PRODUCTS, LIMITS, VIDEOS, fmtSom } from './config.js';
-import { say, pickLang, regionName, ADMIN, letterText } from './texts.js';
+import { RELATIONS, TONES, DESIGNS, PRODUCTS, LIMITS, VIDEOS, fmtSom } from './config.js';
+import { say, pickLang, ADMIN, letterText } from './texts.js';
 import { loadUser, owns, openChest, deleteUser } from './core.js';
 import { cleanName, cleanText, moderate } from './moderation.js';
 import { randomId } from './auth.js';
@@ -17,6 +17,7 @@ export function tgFacade(bot) {
     sendPhoto: (chatId, photo, extra) => bot.api.sendPhoto(chatId, file(photo), extra),
     sendVideo: (chatId, video, extra) => bot.api.sendVideo(chatId, file(video), extra),
     sendDocument: (chatId, doc, extra) => bot.api.sendDocument(chatId, file(doc), extra),
+    savePrepared: (userId, result, extra) => bot.api.savePreparedInlineMessage(userId, result, extra),
     deleteMessage: (chatId, id) => bot.api.deleteMessage(chatId, id).catch(() => {}),
   };
 }
@@ -53,21 +54,19 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
     const lang = u.lang;
     const open = isOpen();
     const rows = [];
-    if (config.webUrl) rows.push([{ text: say(lang, open ? 'btn.read' : 'btn.chest'), web_app: { url: config.webUrl + '/' }, style: 'primary' }]);
-    rows.push([{ text: say(lang, 'btn.tabrik'), callback_data: 'm:tb', style: 'success' }]);
     rows.push([{ text: say(lang, 'btn.qorbobo'), callback_data: 'm:qb', style: 'danger' }]);
-    if (u.slug && !open) rows.push([{ text: say(lang, 'btn.share'), url: producer.shareUrl(producer.deep('c_' + u.slug), say(lang, 'share.text')) }]);
-    rows.push([{ text: say(lang, 'btn.lang'), callback_data: 'm:lang' }]);
+    rows.push([{ text: say(lang, 'btn.tabrik'), callback_data: 'm:tb', style: 'success' }]);
+    if (config.webUrl) rows.push([{ text: say(lang, open ? 'btn.read' : 'btn.chest'), web_app: { url: config.webUrl + '/' }, style: 'primary' }]);
+    rows.push([{ text: say(lang, 'btn.recap'), callback_data: 'm:recap' }, { text: say(lang, 'btn.lang'), callback_data: 'm:lang' }]);
     const p = { skin: u.skin, count: u.letters_count, open, days: daysLeft(config.now(), config.unlockAt), lang };
     const caption = say(lang, open ? 'menu.opened' : 'menu', { name: u.name || ctx.from.first_name || '', count: u.letters_count });
     return studio.photo(ctx.chat.id, bannerKey(p), () => bannerJpeg(p), { caption, reply_markup: { inline_keyboard: rows } });
   }
 
-  /* ---------- first visit: language, region, name ---------- */
+  /* ---------- first visit: language, then name ---------- */
   async function onboard(ctx, u) {
     const f = u.flow || {};
     if (!f.langSet) return ctx.reply(say(u.lang, 'lang.ask'), { reply_markup: { inline_keyboard: LANG_BUTTONS('o:l:') } });
-    if (!f.region) return ctx.reply(say(u.lang, 'region.ask'), { reply_markup: { inline_keyboard: pairs(REGIONS.map((r) => ({ text: regionName(r, u.lang), callback_data: 'o:r:' + r }))) } });
     await setFlow(u, { step: 'name' });
     const name = cleanName(ctx.from.first_name, 24);
     if (name.length >= 2 && moderate(name, { minLength: 0 }) === 'ok') {
@@ -76,7 +75,7 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
     return ctx.reply(say(u.lang, 'name.askEmpty'));
   }
   async function finishOnboarding(ctx, u, name) {
-    await openChest(db, u.id, { name, region: u.flow.region, lang: u.lang, randomId, now: config.now() });
+    await openChest(db, u.id, { name, region: null, lang: u.lang, randomId, now: config.now() });
     if (u.flow.ref) {
       const inviter = (await db.query('SELECT id FROM users WHERE slug = $1', [u.flow.ref])).rows[0];
       if (inviter && inviter.id !== u.id) await db.query('UPDATE users SET ref_user_id = $2 WHERE id = $1 AND ref_user_id IS NULL', [u.id, inviter.id]);
@@ -106,6 +105,7 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
       return ctx.reply(say(u.lang, 'card'), { reply_markup: { inline_keyboard: [[{ text: say(u.lang, 'card.btn'), web_app: { url: config.webUrl + '/?t=' + arg.slice(2) }, style: 'primary' }]] } });
     }
     if (/^buy_skin_[a-z]+$/.test(arg) && u.slug) return buy(ctx, u, 'skin:' + arg.slice(9));
+    if (arg === 'qb') { await setFlow(u, { step: '' }); return producer.pick(u); }
     return home(ctx, u);
   });
 
@@ -158,13 +158,14 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
     try {
       if (scope === 'o') {
         if (a === 'l' && ['uz', 'ru', 'en'].includes(b)) { await db.query('UPDATE users SET lang = $2 WHERE id = $1', [u.id, b]); u.lang = b; await setFlow(u, { langSet: true }); }
-        if (a === 'r' && REGIONS.includes(b)) await setFlow(u, { region: b });
         if (a === 'n' && !u.slug) { await done(); return finishOnboarding(ctx, u, cleanName(ctx.from.first_name, 24)); }
         await done();
         return onboard(ctx, u);
       }
       if (scope === 'm') {
+        if (a === 'recap') return done(say(lang, 'recap.soon'), true);
         await done();
+        if (a === 'qb') { await setFlow(u, { step: '' }); return producer.pick(u); }
         if (!u.slug) return onboard(ctx, u);
         if (a === 'menu') { await setFlow(u, { step: '' }); return menu(ctx, u); }
         if (a === 'lang') return ctx.reply(say(lang, 'lang.ask'), { reply_markup: { inline_keyboard: LANG_BUTTONS('L:') } });
@@ -173,7 +174,6 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
           const rel = say(lang, 'tb.rel');
           return ctx.reply(say(lang, 'tb.who'), { reply_markup: { inline_keyboard: pairs(RELATIONS.map((r) => ({ text: rel[r], callback_data: 'tb:r:' + r }))) } });
         }
-        if (a === 'qb') { await setFlow(u, { step: 'qb_name' }); return ctx.reply(say(lang, 'qb.name')); }
       }
       if (scope === 'L' && ['uz', 'ru', 'en'].includes(a)) {
         await db.query('UPDATE users SET lang = $2 WHERE id = $1', [u.id, a]);
@@ -223,16 +223,24 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
         return done();
       }
       if (scope === 'qb') {
-        const child = u.flow && u.flow.child;
+        const ready = (id) => VIDEOS.some((v) => v.id === id && !v.soon);
         if (a === 'soon') return done(say(lang, 'qb.soonNote'), true);
-        if (a === 'samples') { await done(); if (studio.busy()) return ctx.reply(say(lang, 'busy')); return producer.samples(u); }
-        if (a === 'buy' && VIDEOS.some((v) => v.id === b && v.price && !v.soon)) {
-          await done();
-          if (!child) { await setFlow(u, { step: 'qb_name' }); return ctx.reply(say(lang, 'qb.name')); }
-          if (owns(u, 'video:' + b, child)) { await ctx.reply(say(lang, 'qb.have')); return producer.video(u, b, child); }
-          return buy(ctx, u, 'video:' + b, child);
+        await done();
+        /* a type was picked: show its sample first */
+        if (a === 't' && ready(b)) {
+          if (!allow('qbs:' + u.id, LIMITS.videosPerDay * 3)) return ctx.reply(say(lang, 'limit'));
+          if (studio.busy()) return ctx.reply(say(lang, 'busy'));
+          return producer.sample(u, b);
         }
-        return done();
+        /* "make it for my child": ask the name (older messages had qb:buy:<type>) */
+        if ((a === 'c' || a === 'buy') && ready(b)) {
+          await setFlow(u, { step: 'qb_name', qbKind: b });
+          const child = u.flow && u.flow.child;
+          return ctx.reply(say(lang, 'qb.name'), child ? { reply_markup: { inline_keyboard: [[{ text: say(lang, 'qb.nameSame', { name: child }), callback_data: 'qb:n' }]] } } : undefined);
+        }
+        if (a === 'n' && u.flow && u.flow.child && ready(u.flow.qbKind)) return makeQorbobo(ctx, u, u.flow.qbKind, u.flow.child);
+        if (a === 'samples') return producer.pick(u);
+        return null;
       }
       if (scope === 'pay' && a === 'x') {
         await done();
@@ -252,6 +260,18 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
     }
   });
 
+  /* free: made right away. paid: made once the payment is confirmed. */
+  async function makeQorbobo(ctx, u, kind, child) {
+    const lang = u.lang;
+    await setFlow(u, { child, step: '' });
+    const price = PRODUCTS['video:' + kind];
+    if (price && !owns(u, 'video:' + kind, child)) return buy(ctx, u, 'video:' + kind, child);
+    if (price) await ctx.reply(say(lang, 'qb.have'));
+    else if (!allow('qb:' + u.id, LIMITS.videosPerDay)) return ctx.reply(say(lang, 'limit'));
+    if (studio.busy()) return ctx.reply(say(lang, 'busy'));
+    return producer.video(u, kind, child);
+  }
+
   /* ---------- typed answers ---------- */
   bot.on('message:text', async (ctx, next) => {
     if (ctx.message.text.startsWith('/')) return next();
@@ -264,6 +284,13 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
       const name = cleanName(text, 24);
       if (name.length < 2 || moderate(name, { minLength: 0 }) !== 'ok') return ctx.reply(say(lang, 'name.bad'));
       return finishOnboarding(ctx, u, name);
+    }
+    /* Qorbobo works without a chest, so people who came from a shared video are not asked anything else */
+    if (step === 'qb_name') {
+      const child = cleanName(text, 24);
+      if (child.length < 2 || moderate(child, { minLength: 0 }) !== 'ok') return ctx.reply(say(lang, 'name.bad'));
+      const kind = VIDEOS.some((v) => v.id === u.flow.qbKind && !v.soon) ? u.flow.qbKind : 'ism';
+      return makeQorbobo(ctx, u, kind, child);
     }
     if (!u.slug) return onboard(ctx, u);
     if (step === 'tb_name') {
@@ -278,15 +305,15 @@ export function buildBot({ bot, config, db, tg, studio, shop, producer }) {
       await setFlow(u, { tb: Object.assign({}, u.flow.tb, { text: body }), step: '' });
       return askDesign(ctx, u);
     }
-    if (step === 'qb_name') {
-      const child = cleanName(text, 24);
-      if (child.length < 2 || moderate(child, { minLength: 0 }) !== 'ok') return ctx.reply(say(lang, 'name.bad'));
-      await setFlow(u, { child, step: '' });
-      if (!allow('qb:' + u.id, LIMITS.videosPerDay)) return ctx.reply(say(lang, 'limit'));
-      if (studio.busy()) return ctx.reply(say(lang, 'busy'));
-      return producer.video(u, 'ism', child);
-    }
     return menu(ctx, u);
+  });
+
+  /* ---------- share buttons: the chosen chat gets a picture or a video, not a bare link ---------- */
+  bot.on('inline_query', async (ctx) => {
+    const u = await loadUser(db, 'tg', ctx.from.id);
+    let results = [];
+    try { results = await producer.inlineResults(u, ctx.inlineQuery.query); } catch (e) { console.error('inline failed', e.message); }
+    return ctx.answerInlineQuery(results, { cache_time: 0, is_personal: true }).catch((e) => console.error('inline answer failed', e.message));
   });
 
   /* ---------- receipts ---------- */

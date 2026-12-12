@@ -19,7 +19,7 @@ export const countState = (n, open) => (open ? 'open' : n >= 5 ? 'full' : n > 0 
 
 /* 1280 x 720, daylight, the person's chest on the right. key: what makes two banners identical. */
 export function bannerKey({ skin, count, open, days, lang }) {
-  return ['banner', skin, countState(count, open), open ? 0 : Math.min(count, 99), days, lang].join(':');
+  return ['banner2', skin, countState(count, open), open ? 0 : Math.min(count, 99), days, lang].join(':');
 }
 
 export async function bannerJpeg({ skin, count, open, days, lang }) {
@@ -53,16 +53,31 @@ export async function bannerJpeg({ skin, count, open, days, lang }) {
   }
 
   x.textAlign = 'left';
-  x.fillStyle = '#1E1C24'; x.font = '132px Prata'; x.fillText('Sandiq', 80, 250);
-  x.fillStyle = '#3E4250'; x.font = '500 40px Onest';
-  say(lang, 'banner.sub').split('\n').forEach((ln, i) => x.fillText(ln, 84, 330 + i * 54));
+  x.fillStyle = '#1E1C24'; x.font = '120px Prata'; x.fillText('Sandiq', 78, 196);
+  x.fillStyle = '#3E4250'; x.font = '500 36px Onest'; x.fillText(say(lang, 'banner.sub'), 82, 262);
+  /* what the bot does: four lines, each with its own colour, the last one marked as coming soon */
+  const dots = ['#C9253A', '#1E8A5A', '#1C4FA0', '#8A8FA0'];
+  say(lang, 'banner.items').forEach((item, i) => {
+    const y = 330 + i * 46;
+    const soon = i === 3;
+    x.fillStyle = dots[i]; x.beginPath(); x.arc(96, y - 11, 9, 0, Math.PI * 2); x.fill();
+    x.fillStyle = soon ? '#6B7080' : '#1E1C24'; x.font = '600 32px Onest'; x.fillText(item, 120, y);
+    if (soon) {
+      const w = x.measureText(item).width;
+      const tag = say(lang, 'banner.soon');
+      x.font = '600 22px Onest';
+      const tw = x.measureText(tag).width + 26;
+      x.fillStyle = '#FFFFFF'; rr(x, 134 + w, y - 30, tw, 36, 18); x.fill();
+      x.fillStyle = '#6B7080'; x.fillText(tag, 147 + w, y - 5);
+    }
+  });
   let px = 84;
   const pill = (text, bg, fg) => {
-    x.font = '600 30px Onest';
-    const w = x.measureText(text).width + 52;
-    x.fillStyle = bg; rr(x, px, 470, w, 64, 32); x.fill();
-    x.fillStyle = fg; x.fillText(text, px + 26, 513);
-    px += w + 16;
+    x.font = '600 28px Onest';
+    const w = x.measureText(text).width + 48;
+    x.fillStyle = bg; rr(x, px, 520, w, 58, 29); x.fill();
+    x.fillStyle = fg; x.fillText(text, px + 24, 559);
+    px += w + 14;
   };
   pill(say(lang, 'pill.app'), '#1E1C24', '#FFFFFF');
   pill(days > 0 ? say(lang, 'pill.days', { n: days }) : say(lang, 'pill.today'), '#C9253A', '#FFFFFF');
@@ -89,6 +104,43 @@ export async function designGridJpeg(lang, names, prices) {
     x.fillStyle = '#1E1C24'; x.font = '600 30px Onest'; x.textAlign = 'left'; x.fillText(`${i + 1}. ${names[id]}`, ox + 6, oy + th + 44);
     x.textAlign = 'right'; x.fillStyle = prices[id] ? '#C9253A' : '#1E8A5A'; x.font = '600 26px Onest'; x.fillText(prices[id] || '', ox + tw - 6, oy + th + 44);
   }
+  return c.encode('jpeg', 88);
+}
+
+/* The picture that goes with a shared chest link: 1200 x 900, the chest, the owner's name, the seal count. */
+export async function shareCardJpeg({ name, skin, count, lang }) {
+  await setupRender();
+  const W = 1200, H = 900;
+  const c = createCanvas(W, H), x = c.getContext('2d');
+  const sky = x.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#B9D0E8'); sky.addColorStop(0.6, '#EAF0F7'); sky.addColorStop(1, '#F7F5F1');
+  x.fillStyle = sky; x.fillRect(0, 0, W, H);
+  const sun = x.createRadialGradient(600, 300, 0, 600, 300, 560); sun.addColorStop(0, 'rgba(255,240,210,0.9)'); sun.addColorStop(1, 'rgba(255,240,210,0)');
+  x.fillStyle = sun; x.fillRect(0, 0, W, H);
+  const r = rng(9);
+  x.fillStyle = '#FFFFFF';
+  for (let i = 0; i < 110; i++) { x.globalAlpha = 0.35 + r() * 0.6; x.beginPath(); x.arc(r() * W, r() * H * 0.8, 1.5 + r() * 4, 0, Math.PI * 2); x.fill(); }
+  x.globalAlpha = 1;
+  x.beginPath(); x.moveTo(0, 760); x.bezierCurveTo(360, 720, 800, 800, 1200, 740); x.lineTo(1200, H); x.lineTo(0, H); x.fill();
+  const svg = Chest.svg(skin, { count, open: false, static: true, width: 643, id: 'sh' });
+  const chest = await loadImage(Buffer.from(svg));
+  x.drawImage(chest, 279, 84, 643, 740);
+  if (count > 0) {
+    const cx = 822, cy = 572;
+    x.fillStyle = 'rgba(30,20,30,0.25)'; x.beginPath(); x.arc(cx + 4, cy + 8, 54, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#C9253A'; x.beginPath(); for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2, rad = i % 2 ? 50 : 56; x.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } x.closePath(); x.fill();
+    x.fillStyle = '#FFF6E5'; x.textAlign = 'center'; x.font = `600 ${count > 99 ? 30 : 42}px Onest`; x.fillText(String(Math.min(count, 999)), cx, cy + 14);
+  }
+  x.textAlign = 'center';
+  const title = say(lang, 'share.title', { name });
+  let size = 112;
+  x.font = `700 ${size}px Caveat`;
+  while (x.measureText(title).width > 1080 && size > 60) { size -= 6; x.font = `700 ${size}px Caveat`; }
+  x.fillStyle = '#1E1C24'; x.fillText(title, W / 2, 150);
+  x.fillStyle = '#3E4250'; x.font = '500 38px Onest'; x.fillText(say(lang, 'share.sub'), W / 2, 214);
+  x.font = '600 26px Onest';
+  const tag = say(lang, 'pill.app'); const tw = x.measureText(tag).width + 44;
+  x.fillStyle = '#1E1C24'; rr(x, W / 2 - tw / 2, 822, tw, 50, 25); x.fill();
+  x.fillStyle = '#FFFFFF'; x.fillText(tag, W / 2, 856);
   return c.encode('jpeg', 88);
 }
 
