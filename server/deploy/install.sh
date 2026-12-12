@@ -5,7 +5,9 @@
 #   sudo bash install.sh
 #
 # Settings can be passed as environment variables (otherwise the installer asks):
-#   DOMAIN          sandiq.example.uz  (an A record must already point at this server)
+#   DOMAIN          sandiq.example.uz  (an A record must already point at this server).
+#                   Empty = a free address made from the server's IP, like sandiq-65-21-1-2.nip.io.
+#                   To move to a real domain later: DOMAIN=app.sandiq.uz bash install.sh
 #   BOT_TOKEN       from @BotFather
 #   CARD_NUMBER     card for payments,  CARD_HOLDER  name under it
 #   ADMIN_IDS       your Telegram user id(s), comma separated
@@ -28,22 +30,37 @@ APP_PORT="${APP_PORT:-8787}"
 CODE_DIR="${CODE_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 [ -f "$CODE_DIR/server/package.json" ] || die "Cannot find the Sandiq code in $CODE_DIR"
 
+public_ip() {
+  local ip
+  ip="$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+  printf '%s' "$ip"
+}
+free_domain() { local ip; ip="$(public_ip)"; [ -n "$ip" ] || die "Could not find this server's public IP. Pass DOMAIN=... instead."; printf 'sandiq-%s.nip.io' "${ip//./-}"; }
+
 # ---------- settings ----------
 ENV_FILE="$APP_DIR/server/.env"
+NEW_DOMAIN="${DOMAIN:-}"
 if [ ! -f "$ENV_FILE" ]; then
-  ask DOMAIN "Domain for the app (e.g. app.sandiq.uz)"
+  ask DOMAIN "Domain for the app (Enter = free address from this server's IP)"
+  [ -n "${DOMAIN:-}" ] || DOMAIN="$(free_domain)"
+  echo "Address: https://$DOMAIN"
   ask BOT_TOKEN "Bot token from @BotFather" secret
   ask ADMIN_IDS "Your Telegram user id (admins, comma separated)"
   ask ADMIN_CHAT_ID "Chat id for payment receipts (Enter = same as your id)"
   ask CARD_NUMBER "Card number for payments (Enter = later)"
   ask CARD_HOLDER "Name shown under the card (Enter = none)"
   ask SUPPORT_HANDLE "Support username without @ (Enter = none)"
-  [ -n "${DOMAIN:-}" ] || die "DOMAIN is required"
-  [ -n "${BOT_TOKEN:-}" ] || die "BOT_TOKEN is required"
+    [ -n "${BOT_TOKEN:-}" ] || die "BOT_TOKEN is required"
   ADMIN_CHAT_ID="${ADMIN_CHAT_ID:-${ADMIN_IDS%%,*}}"
 else
   DOMAIN="$(grep -E '^WEB_URL=' "$ENV_FILE" | sed -E 's#^WEB_URL=https?://##; s#/.*##')"
   APP_PORT="$(grep -E '^PORT=' "$ENV_FILE" | cut -d= -f2 || echo "$APP_PORT")"
+  if [ -n "$NEW_DOMAIN" ] && [ "$NEW_DOMAIN" != "$DOMAIN" ]; then
+    echo "Moving from $DOMAIN to $NEW_DOMAIN"
+    sed -i -E "s#^WEB_URL=.*#WEB_URL=https://$NEW_DOMAIN#" "$ENV_FILE"
+    DOMAIN="$NEW_DOMAIN"
+  fi
 fi
 
 # ---------- packages ----------

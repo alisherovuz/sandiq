@@ -75,7 +75,7 @@ npm test
 
 ## Put it on a server (Hetzner or any Ubuntu)
 
-1. **Domain**: add an A record for your domain (for example `app.sandiq.uz`) pointing at the server's IP.
+1. **Domain (optional)**: with no domain, press Enter at the domain question and the installer uses a free address made from the server's IP, like `sandiq-65-21-104-7.nip.io`, with a real HTTPS certificate. With a domain, add an A record pointing at the server's IP first.
 2. **On the server**, as root:
    ```
    apt-get update && apt-get install -y git
@@ -85,6 +85,7 @@ npm test
    The installer asks for the domain, the bot token, your Telegram id and the card, then sets up Node 22, ffmpeg, PostgreSQL, the service and HTTPS (Caddy, or your existing Nginx with a certificate). It is safe to run again.
 3. **BotFather**: Bot Settings, Configure Mini App, switch on the Main Mini App and set its address to `https://your-domain`. Otherwise set `LINK_MODE=start` in `/opt/sandiq/server/.env`.
 4. **Update later**: `cd /root/sandiq && git pull && bash server/deploy/install.sh`. Logs: `journalctl -u sandiq -f`.
+5. **Moving to a real domain later**: point the domain at the server, run `DOMAIN=app.sandiq.uz bash /root/sandiq/server/deploy/install.sh`, then change the Mini App address in BotFather. Links people already shared are `t.me/sandiq_app?...` links, so they keep working.
 
 Videos are CPU work: a server with 4 or more cores is a good start (`RENDER_CONCURRENCY` in `.env`).
 5. **Before any advertising, check on a phone** (nothing here has met the real Telegram yet):
